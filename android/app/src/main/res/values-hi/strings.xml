@@ -185,4 +185,6 @@
     <string name="session_action_rejected">अनुरोध अस्वीकार हुआ। इनपुट और सत्र जाँचें, फिर दोबारा प्रयास करें।</string>
     <string name="session_action_failed">यह कार्रवाई पूरी नहीं हो सकी। फिर से प्रयास करें।</string>
     <string name="notifications_blocked_settings">Android ने ब्लॉक किया है। सेटिंग खोलने के लिए टैप करें।</string>
+    <string name="local_network_access_required">अपने स्थानीय सर्वर से जुड़ने के लिए Android सेटिंग में स्थानीय नेटवर्क की अनुमति दें।</string>
+    <string name="local_network_access_optional">अगर आपका सर्वर स्थानीय नेटवर्क पर है, तो Android में स्थानीय नेटवर्क की अनुमति जाँचें।</string>
 </resources>

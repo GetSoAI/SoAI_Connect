@@ -21,6 +21,7 @@ internal class WakeOnLanSettings(
     private val activity: SettingsActivity,
     private val binding: ActivitySettingsBinding,
     private val prefs: AppPreferences,
+    private val localNetworkPermission: LocalNetworkPermission,
     private val showMessage: (String) -> Unit
 ) {
     fun initialize() {
@@ -41,12 +42,18 @@ internal class WakeOnLanSettings(
             }
         }
         val broadcast = binding.wolBroadcastInput.text?.toString()?.trim()?.ifBlank { null }
+        try {
+            WakeOnLanSender.validateBroadcastAddress(broadcast)
+        } catch (_: WakeOnLanException) {
+            return
+        }
         prefs.saveWakeOnLan(mac, broadcast, port)
     }
 
     private fun send() {
         binding.wolMacLayout.error = null
         binding.wolPortLayout.error = null
+        binding.wolBroadcastLayout.error = null
         val macAddress = binding.wolMacInput.text?.toString()?.trim().orEmpty()
         if (macAddress.isBlank()) {
             binding.wolMacLayout.error = activity.getString(R.string.wol_error_invalid_mac)
@@ -64,13 +71,27 @@ internal class WakeOnLanSettings(
             return
         }
         val broadcastAddress = binding.wolBroadcastInput.text?.toString()?.trim()?.ifBlank { null }
-        prefs.saveWakeOnLan(macAddress, broadcastAddress, port)
+        try {
+            WakeOnLanSender.validateBroadcastAddress(broadcastAddress)
+        } catch (exception: WakeOnLanException) {
+            showFieldError(exception.field)
+            return
+        }
         binding.wolWakeButton.isEnabled = false
         activity.lifecycleScope.launch {
             try {
+                if (!localNetworkPermission.request()) {
+                    localNetworkPermission.showDenied(binding.root)
+                    return@launch
+                }
+                if (activity.isFinishing || macAddress != binding.wolMacInput.text?.toString()?.trim().orEmpty() ||
+                    broadcastAddress != binding.wolBroadcastInput.text?.toString()?.trim()?.ifBlank { null } ||
+                    port != parsePort(binding.wolPortInput.text?.toString())
+                ) return@launch
                 withContext(Dispatchers.IO) {
                     WakeOnLanSender.sendWakeSignal(macAddress, broadcastAddress, port)
                 }
+                prefs.saveWakeOnLan(macAddress, broadcastAddress, port)
                 showMessage(activity.getString(R.string.wol_success))
             } catch (exception: WakeOnLanException) {
                 showFieldError(exception.field)
@@ -94,7 +115,7 @@ internal class WakeOnLanSettings(
                 activity.getString(R.string.wol_error_invalid_mac)
             WakeOnLanField.PORT -> binding.wolPortLayout.error =
                 activity.getString(R.string.wol_error_invalid_port)
-            WakeOnLanField.BROADCAST -> showWakeFailure(R.string.wol_error_invalid_broadcast)
+            WakeOnLanField.BROADCAST -> binding.wolBroadcastLayout.error = activity.getString(R.string.wol_error_invalid_broadcast)
         }
     }
 

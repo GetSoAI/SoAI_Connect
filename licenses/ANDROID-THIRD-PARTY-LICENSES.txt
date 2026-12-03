@@ -1,8 +1,8 @@
 SoAI Connect for Android - Licenses
 
 Application: com.soai.android
-Version: 1.0.6
-Generated: 2026-11-19
+Version: 1.0.7
+Generated: 2026-12-03
 
 SoAI Connect
 ------------

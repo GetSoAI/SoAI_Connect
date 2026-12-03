@@ -185,4 +185,6 @@
     <string name="session_action_rejected">Запрос отклонён. Проверьте данные и сессию и повторите попытку.</string>
     <string name="session_action_failed">Не удалось выполнить действие. Повторите попытку.</string>
     <string name="notifications_blocked_settings">Заблокировано Android. Нажмите, чтобы открыть настройки.</string>
+    <string name="local_network_access_required">Разрешите доступ к локальной сети в настройках Android, чтобы подключиться к локальному серверу.</string>
+    <string name="local_network_access_optional">Если сервер находится в локальной сети, проверьте разрешение на доступ к ней в Android.</string>
 </resources>

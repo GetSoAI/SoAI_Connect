@@ -43,12 +43,13 @@ internal class SoAINotificationConnection(
     suspend fun run(
         webSocketFactory: WebSocket.Factory,
         networkChanges: ReceiveChannel<Unit>,
-        listenerAllowed: () -> Boolean
+        listenerAllowed: suspend () -> Boolean
     ): SessionConnectionOutcome? = coroutineScope {
         val finished = CompletableDeferred<SessionConnectionOutcome>()
+        val ready = CompletableDeferred<Unit>()
         val webSocket = webSocketFactory.newWebSocket(
             apiClient.buildWebSocketRequest(serverUrl),
-            listener(this, finished)
+            listener(this, finished, ready)
         )
         try {
             var outcome: SessionConnectionOutcome? = null
@@ -71,7 +72,8 @@ internal class SoAINotificationConnection(
 
     private fun listener(
         scope: CoroutineScope,
-        finished: CompletableDeferred<SessionConnectionOutcome>
+        finished: CompletableDeferred<SessionConnectionOutcome>,
+        ready: CompletableDeferred<Unit>
     ): WebSocketListener = object : WebSocketListener() {
         override fun onOpen(webSocket: WebSocket, response: Response) {
             scope.launch {
@@ -79,13 +81,19 @@ internal class SoAINotificationConnection(
                 phase = SocketPhase.OPEN
                 openedAtMillis = clockMillis()
                 onStatus(NotificationConnectionStatus.CATCHING_UP)
-                reconcileUnread(finished)
+                val subscribed = withTimeoutOrNull(45_000L) { ready.await() } != null
+                if (phase != SocketPhase.OPEN || finished.isCompleted) return@launch
+                if (subscribed) reconcileUnread(finished)
+                else {
+                    disconnected(finished)
+                    finished.complete(SessionConnectionOutcome.RECONNECT)
+                }
             }
         }
 
         override fun onMessage(webSocket: WebSocket, text: String) {
             scope.launch {
-                if (phase == SocketPhase.OPEN) handleMessage(webSocket, text)
+                if (phase == SocketPhase.OPEN) handleMessage(webSocket, text, ready)
             }
         }
 
@@ -175,7 +183,7 @@ internal class SoAINotificationConnection(
         }
     }
 
-    private fun handleMessage(webSocket: WebSocket, text: String) {
+    private fun handleMessage(webSocket: WebSocket, text: String, ready: CompletableDeferred<Unit>) {
         val payload = try {
             JSONObject(text)
         } catch (exception: JSONException) {
@@ -186,10 +194,15 @@ internal class SoAINotificationConnection(
             return
         }
         when (payload.optionalString("type")) {
-            "ping" -> webSocket.send("""{"type":"pong"}""")
+            "terminal_runtime" -> ready.complete(Unit)
+            "ping" -> {
+                webSocket.send("""{"type":"pong"}""")
+                ready.complete(Unit)
+            }
             "NotificationCreatedEvent" -> {
                 val record = SoAINotificationParser.parseCreatedEvent(payload) ?: return
                 onRecords(coordinator.onCreated(record))
+                ready.complete(Unit)
             }
             "NotificationsMarkedReadEvent" -> onCancelled(coordinator.suppress(SoAINotificationParser.parseMarkedReadIds(payload)))
             "NotificationDeletedEvent" -> payload.optionalString("notification_id")?.let { onCancelled(coordinator.suppress(listOf(it))) }

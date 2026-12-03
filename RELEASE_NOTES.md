@@ -1,5 +1,21 @@
 # SoAI Connect Release Notes
 
+## 1.0.7
+
+SoAI Connect 1.0.7 restores local server access on Android 17 and fixes issues with server discovery, capture permissions, notifications, and Wake-on-LAN.
+
+### Improvements
+
+- Grant local network access when Android asks during local server setup or when you use Wake-on-LAN. If you have denied or revoked access, you can restore it in Android settings. Public server connections work without this permission.
+- Updated the Gradle wrapper to 9.9.3 for source builds. The embedded WebUI opts out of Android WebView metrics.
+
+### Fixes
+
+- The app gives your requested HTTP or HTTPS connection priority when discovery advertises a different runtime port.
+- A camera or microphone permission result can no longer resolve a newer request after the original WebView request is canceled.
+- The background listener waits for the server to start sending events before checking for missed alerts.
+- Invalid Wake-on-LAN broadcast addresses show a field error and preserve the previous settings.
+
 ## 1.0.6
 
 SoAI Connect 1.0.6 fixes Android server setup, uploads, notifications, and Wake-on-LAN settings.

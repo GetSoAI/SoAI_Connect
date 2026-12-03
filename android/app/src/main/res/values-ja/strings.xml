@@ -185,4 +185,6 @@
     <string name="session_action_rejected">リクエストが拒否されました。入力とセッションを確認し、再試行してください。</string>
     <string name="session_action_failed">この操作を完了できませんでした。再試行してください。</string>
     <string name="notifications_blocked_settings">Androidによりブロックされています。タップして設定を開いてください。</string>
+    <string name="local_network_access_required">ローカルサーバーに接続するには、Android の設定でローカルネットワークへのアクセスを許可してください。</string>
+    <string name="local_network_access_optional">サーバーがローカルネットワーク上にある場合は、Android のローカルネットワーク権限を確認してください。</string>
 </resources>

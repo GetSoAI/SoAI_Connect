@@ -14,6 +14,7 @@ import com.soai.android.data.AppPreferences
 import com.soai.android.databinding.ActivitySettingsBinding
 import com.soai.android.network.HttpClientFactory
 import com.soai.android.network.HttpClientRelease
+import com.soai.android.network.LocalNetworkAccess
 import com.soai.android.network.SoAISessionApi
 import com.soai.android.network.SessionActionResult
 import com.soai.android.notifications.SoAINotificationPresenter
@@ -23,6 +24,8 @@ import com.soai.android.web.AndroidDeviceIdentityCookie
 import com.soai.android.web.SoAISessionCookies
 import com.soai.android.web.WebViewDataCleaner
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 
 internal class SettingsSessionController(
@@ -30,6 +33,7 @@ internal class SettingsSessionController(
     private val binding: ActivitySettingsBinding,
     private val prefs: AppPreferences,
     private val dialogs: LifecycleDialogRegistry,
+    private val localNetworkPermission: LocalNetworkPermission,
     private val showMessage: (String) -> Unit
 ) : DefaultLifecycleObserver {
     private var httpClient = HttpClientFactory.createPinnedRest(prefs)
@@ -72,6 +76,7 @@ internal class SettingsSessionController(
         binding.saveDeviceNameButton.isEnabled = false
         activity.lifecycleScope.launch {
             try {
+                if (!ensureLocalNetworkAccess(serverUrl)) return@launch
                 when (val result = sessionApi.renameCurrentDevice(serverUrl, prefs.deviceId, label)) {
                     SessionActionResult.Success -> persistDeviceLabel(label, serverUrl)
                     is SessionActionResult.Failure -> showMessage(describeFailure(result))
@@ -123,6 +128,7 @@ internal class SettingsSessionController(
         binding.logoutButton.isEnabled = false
         activity.lifecycleScope.launch {
             try {
+                if (!ensureLocalNetworkAccess(serverUrl)) return@launch
                 when (val result = sessionApi.logout(serverUrl)) {
                     SessionActionResult.Success -> clearLocalSession()
                     is SessionActionResult.Failure -> showLogoutFailure(describeFailure(result))
@@ -136,6 +142,15 @@ internal class SettingsSessionController(
                 binding.logoutButton.isEnabled = true
             }
         }
+    }
+
+    private suspend fun ensureLocalNetworkAccess(serverUrl: String): Boolean {
+        val blocked = withContext(Dispatchers.IO) { LocalNetworkAccess.serverBlocked(activity, serverUrl) }
+        if (blocked && !localNetworkPermission.request()) {
+            localNetworkPermission.showDenied(binding.root)
+            return false
+        }
+        return !activity.isFinishing && prefs.serverUrl == serverUrl
     }
 
     private fun describeFailure(failure: SessionActionResult.Failure): String {

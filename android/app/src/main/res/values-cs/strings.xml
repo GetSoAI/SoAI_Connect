@@ -185,4 +185,6 @@
     <string name="session_action_rejected">Požadavek byl zamítnut. Zkontrolujte údaje a relaci a zkuste to znovu.</string>
     <string name="session_action_failed">Tuto akci se nepodařilo dokončit. Zkuste to znovu.</string>
     <string name="notifications_blocked_settings">Blokováno systémem Android. Klepnutím otevřete nastavení.</string>
+    <string name="local_network_access_required">Pro připojení k místnímu serveru povolte v nastavení Androidu přístup k místní síti.</string>
+    <string name="local_network_access_optional">Pokud je server v místní síti, zkontrolujte oprávnění k místní síti v Androidu.</string>
 </resources>

@@ -21,14 +21,22 @@ class WebPermissionMediator(
     private val writeDebug: (String) -> Unit = { message -> Log.d(TAG, message) }
 ) {
 
+    private var runtimeRequestInFlight = false
+    private var pendingOwner: Any? = null
     private var pendingRequest: PermissionRequest? = null
     private var pendingRuntimePermissions: Set<String> = emptySet()
+
+    fun hasAndroidRequestInFlight(): Boolean = runtimeRequestInFlight
+
+    fun restoreAndroidRequestInFlight(inFlight: Boolean) {
+        runtimeRequestInFlight = inFlight
+    }
 
     fun hasPendingRequest(): Boolean {
         return pendingRequest != null
     }
 
-    fun handleRequest(request: PermissionRequest) {
+    fun handleRequest(request: PermissionRequest, owner: Any? = null) {
         if (!isTrustedOrigin(request)) {
             writeWarning("Rejected WebView permission request for an untrusted origin")
             request.deny()
@@ -49,7 +57,7 @@ class WebPermissionMediator(
             return
         }
 
-        if (pendingRequest != null) {
+        if (runtimeRequestInFlight) {
             writeWarning("Rejected overlapping WebView permission request")
             request.deny()
             return
@@ -63,33 +71,41 @@ class WebPermissionMediator(
             return
         }
 
+        pendingOwner = owner
         pendingRequest = request
         pendingRuntimePermissions = runtimePermissions.toSet()
         writeDebug("Waiting for Android runtime permission result for WebView capture request")
-        launchRuntimePermissions(runtimePermissions.toTypedArray())
+        runtimeRequestInFlight = true
+        try {
+            launchRuntimePermissions(runtimePermissions.toTypedArray())
+        } catch (_: IllegalStateException) {
+            runtimeRequestInFlight = false
+            cancelPending()
+            writeWarning("Unable to request Android capture permission")
+        }
     }
 
     fun handleCanceled(request: PermissionRequest?) {
         if (pendingRequest == request) {
             writeDebug("WebView canceled its pending capture permission request")
-            pendingRequest = null
-            pendingRuntimePermissions = emptySet()
+            clearPendingRequest()
         }
     }
 
     fun onRuntimePermissionsResult(grants: Map<String, Boolean>) {
+        if (!runtimeRequestInFlight) return
+        runtimeRequestInFlight = false
         val request = pendingRequest ?: run {
             writeDebug("Ignoring runtime permission result without a pending WebView request")
             return
         }
         val expectedPermissions = pendingRuntimePermissions
-        pendingRequest = null
-        pendingRuntimePermissions = emptySet()
+        clearPendingRequest()
 
         val allGranted = expectedPermissions.isNotEmpty() && expectedPermissions.all { permission ->
             grants[permission] == true || runtimePermissionGranted(permission)
         }
-        if (!allGranted) {
+        if (!allGranted || !isTrustedOrigin(request)) {
             writeDebug("Android runtime permission denied for WebView capture request")
             request.deny()
             return
@@ -103,7 +119,17 @@ class WebPermissionMediator(
         if (pendingRequest != null) {
             writeDebug("Canceling pending WebView capture permission request")
         }
-        pendingRequest?.deny()
+        val request = pendingRequest
+        clearPendingRequest()
+        request?.deny()
+    }
+
+    fun cancelFor(owner: Any) {
+        if (pendingOwner === owner) cancelPending()
+    }
+
+    private fun clearPendingRequest() {
+        pendingOwner = null
         pendingRequest = null
         pendingRuntimePermissions = emptySet()
     }

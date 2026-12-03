@@ -185,4 +185,6 @@
     <string name="session_action_rejected">Το αίτημα απορρίφθηκε. Ελέγξτε τα δεδομένα και τη συνεδρία και δοκιμάστε ξανά.</string>
     <string name="session_action_failed">Δεν ήταν δυνατή η ολοκλήρωση της ενέργειας. Δοκιμάστε ξανά.</string>
     <string name="notifications_blocked_settings">Αποκλείστηκε από το Android. Πατήστε για άνοιγμα των ρυθμίσεων.</string>
+    <string name="local_network_access_required">Επιτρέψτε την πρόσβαση στο τοπικό δίκτυο στις ρυθμίσεις Android για σύνδεση στον τοπικό διακομιστή.</string>
+    <string name="local_network_access_optional">Αν ο διακομιστής είναι στο τοπικό δίκτυο, ελέγξτε την άδεια τοπικού δικτύου στο Android.</string>
 </resources>

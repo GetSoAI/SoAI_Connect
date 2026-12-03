@@ -185,4 +185,6 @@
     <string name="session_action_rejected">Cerere respinsă. Verificați datele și sesiunea, apoi reîncercați.</string>
     <string name="session_action_failed">Această acțiune nu a putut fi finalizată. Reîncercați.</string>
     <string name="notifications_blocked_settings">Blocate de Android. Atingeți pentru a deschide setările.</string>
+    <string name="local_network_access_required">Permite accesul la rețeaua locală din setările Android pentru a te conecta la serverul local.</string>
+    <string name="local_network_access_optional">Dacă serverul se află în rețeaua locală, verifică permisiunea pentru rețeaua locală în Android.</string>
 </resources>

@@ -59,7 +59,22 @@ object WakeOnLanSender {
     private val COLON_MAC = Regex("[0-9a-fA-F]{2}(:[0-9a-fA-F]{2}){5}")
     private val HYPHEN_MAC = Regex("[0-9a-fA-F]{2}(-[0-9a-fA-F]{2}){5}")
 
+    fun validateBroadcastAddress(input: String?) {
+        val value = input?.trim().orEmpty()
+        if (value.isEmpty()) return
+        if (value.any { character -> character in ":/@?#[]\\" } ||
+            DiscoveryInputParser.parse(value.removeSuffix(".")).hostname.isEmpty()
+        ) throw WakeOnLanException(WakeOnLanField.BROADCAST)
+        if (value.all { character -> character in '0'..'9' || character == '.' }) {
+            val octets = value.split('.')
+            if (octets.size != 4 || octets.any { octet -> (octet.toIntOrNull() ?: -1) !in 0..255 }) {
+                throw WakeOnLanException(WakeOnLanField.BROADCAST)
+            }
+        }
+    }
+
     fun resolveBroadcastAddresses(explicitBroadcastAddress: String?): List<InetAddress> {
+        validateBroadcastAddress(explicitBroadcastAddress)
         val trimmed = explicitBroadcastAddress?.trim().orEmpty()
         if (trimmed.isNotEmpty()) {
             val address = try {

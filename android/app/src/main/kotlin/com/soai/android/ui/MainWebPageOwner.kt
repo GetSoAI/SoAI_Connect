@@ -11,6 +11,7 @@ import android.webkit.WebView
 import androidx.lifecycle.lifecycleScope
 import com.soai.android.R
 import com.soai.android.data.AppPreferences
+import com.soai.android.network.LocalNetworkAccess
 import com.soai.android.notifications.SoAINotificationServiceController
 import com.soai.android.web.AndroidDeviceIdentityCookie
 import com.soai.android.web.ExternalNavigation
@@ -19,7 +20,9 @@ import com.soai.android.web.SoAIWebPageOwner
 import com.soai.android.web.WebViewDataCleaner
 import com.soai.android.web.WebViewHost
 import com.soai.android.web.WebSessionDataOwner
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 
 internal class MainWebPageOwner(
@@ -28,6 +31,7 @@ internal class MainWebPageOwner(
     private val dialogs: LifecycleDialogRegistry,
     private val popupController: PopupWebViewController,
     private val trustController: ServerTrustController,
+    private val localNetworkPermission: LocalNetworkPermission,
     private val mainHost: () -> WebViewHost,
     private val recreateMainWebView: (Boolean) -> Unit,
     private val showMessage: (String) -> Unit
@@ -67,8 +71,24 @@ internal class MainWebPageOwner(
             val serverUrl = prefs.serverUrl ?: return@runWhenSessionDataReady
             pageLoadJob = activity.lifecycleScope.launch {
                 host.showLoadStarted()
+                val blocked = withContext(Dispatchers.IO) { LocalNetworkAccess.serverBlocked(activity, serverUrl) }
+                if (!isCurrentPageLoad(generation, host)) return@launch
+                if (blocked && !localNetworkPermission.request()) {
+                    if (isCurrentPageLoad(generation, host)) {
+                        host.hideLoadProgress()
+                        host.showError(activity.getString(R.string.local_network_access_required))
+                        localNetworkPermission.showDenied(host.webView.rootView)
+                    }
+                    return@launch
+                }
+                if (!isCurrentPageLoad(generation, host)) return@launch
                 if (!trustController.preparePageLoad(host)) {
-                    if (isCurrentPageLoad(generation, host)) host.hideLoadProgress()
+                    if (isCurrentPageLoad(generation, host)) {
+                        host.hideLoadProgress()
+                        if (!LocalNetworkAccess.permissionGranted(activity)) {
+                            localNetworkPermission.offerSettings(host.webView.rootView)
+                        }
+                    }
                     return@launch
                 }
                 if (!isCurrentPageLoad(generation, host)) return@launch

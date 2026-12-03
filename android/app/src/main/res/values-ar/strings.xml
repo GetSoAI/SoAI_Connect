@@ -185,4 +185,6 @@
     <string name="session_action_rejected">تم رفض الطلب. تحقّق من البيانات والجلسة ثم أعد المحاولة.</string>
     <string name="session_action_failed">تعذّر إكمال هذا الإجراء. أعد المحاولة.</string>
     <string name="notifications_blocked_settings">حظرها Android. انقر لفتح الإعدادات.</string>
+    <string name="local_network_access_required">اسمح بالوصول إلى الشبكة المحلية في إعدادات Android للاتصال بالخادم المحلي.</string>
+    <string name="local_network_access_optional">إذا كان الخادم على الشبكة المحلية، فتحقق من إذن الشبكة المحلية في Android.</string>
 </resources>

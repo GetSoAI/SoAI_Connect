@@ -8,6 +8,7 @@ import android.util.Log
 import android.webkit.CookieManager
 import com.soai.android.data.AppPreferences
 import com.soai.android.network.HttpClientFactory
+import com.soai.android.network.LocalNetworkAccess
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -21,6 +22,7 @@ object SoAINotificationReadMarker {
         val serverUrl = prefs.serverUrl ?: return
         SoAINotificationPresenter.cancel(appContext, notificationId)
         withContext(Dispatchers.IO) {
+            if (LocalNetworkAccess.serverBlocked(appContext, serverUrl)) return@withContext
             val httpClient = HttpClientFactory.createPinnedRest(prefs)
             try {
                 val client = SoAINotificationApiClient(

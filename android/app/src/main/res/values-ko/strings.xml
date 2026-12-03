@@ -185,4 +185,6 @@
     <string name="session_action_rejected">요청이 거부되었습니다. 입력과 세션을 확인하고 다시 시도하세요.</string>
     <string name="session_action_failed">이 작업을 완료하지 못했습니다. 다시 시도하세요.</string>
     <string name="notifications_blocked_settings">Android에서 차단했습니다. 탭하여 설정을 여세요.</string>
+    <string name="local_network_access_required">로컬 서버에 연결하려면 Android 설정에서 로컬 네트워크 액세스를 허용하세요.</string>
+    <string name="local_network_access_optional">서버가 로컬 네트워크에 있으면 Android의 로컬 네트워크 권한을 확인하세요.</string>
 </resources>

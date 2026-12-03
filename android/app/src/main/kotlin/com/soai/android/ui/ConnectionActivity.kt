@@ -20,16 +20,25 @@ import com.google.android.material.color.MaterialColors
 import com.soai.android.R
 import com.soai.android.data.AppPreferences
 import com.soai.android.databinding.ActivityConnectionBinding
+import com.soai.android.network.DiscoveryException
+import com.soai.android.network.DiscoveryFailureReason
+import com.soai.android.network.DiscoveryInputParser
+import com.soai.android.network.LocalNetworkAccess
 import com.soai.android.network.ConnectPairingPayload
 import com.soai.android.network.ConnectPairingPayloadParser
 import com.soai.android.network.PairingScan
 import com.soai.android.network.ServerCertificatePin
 import com.soai.android.network.ServerOrigin
 import com.soai.android.web.ExternalNavigation
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class ConnectionActivity : AppCompatActivity() {
 
+    private val localNetworkPermission = LocalNetworkPermission(this)
+    private var accessCheck: Job? = null
     private lateinit var binding: ActivityConnectionBinding
     private lateinit var prefs: AppPreferences
     private val connectionScreenRenderer by lazy { ConnectionScreenRenderer(this, binding) }
@@ -38,6 +47,7 @@ class ConnectionActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        localNetworkPermission.restoreState(savedInstanceState)
 
         prefs = AppPreferences.getInstance(this)
 
@@ -79,6 +89,14 @@ class ConnectionActivity : AppCompatActivity() {
                         showError(getString(R.string.qr_error_instance_mismatch), notify = false)
                     } else if (error != null) {
                         showError(DiscoveryResultPresentation.describeFailure(this@ConnectionActivity, error), notify = false)
+                        if (!LocalNetworkAccess.permissionGranted(this@ConnectionActivity) &&
+                            error.reason in setOf(DiscoveryFailureReason.NOT_FOUND,
+                                DiscoveryFailureReason.NOT_REACHABLE)
+                        ) {
+                            Snackbar.make(binding.root, R.string.local_network_access_optional, Snackbar.LENGTH_LONG)
+                                .setAction(R.string.settings_title) { localNetworkPermission.openSettings(binding.root) }
+                                .show()
+                        }
                     }
                     if (setup.autoConnect && connectionSetup.setup.value === setup) connect()
                 }
@@ -101,6 +119,7 @@ class ConnectionActivity : AppCompatActivity() {
             outState.putString(STATE_INPUT, setup.input)
             setup.pairing?.let { pairing -> outState.putString(STATE_PENDING_QR_PAIRING, pairing.pairingUri) }
         }
+        localNetworkPermission.saveState(outState)
         super.onSaveInstanceState(outState)
     }
 
@@ -125,7 +144,7 @@ class ConnectionActivity : AppCompatActivity() {
             binding.serverUrlLayout.error = getString(R.string.error_empty_url)
         } else {
             binding.serverUrlLayout.error = null
-            connectionSetup.check()
+            checkWithPermission(connectionSetup.setup.value.pairing)
         }
     }
 
@@ -133,7 +152,26 @@ class ConnectionActivity : AppCompatActivity() {
         if (!::binding.isInitialized || connectionSetup.setup.value.state == ConnectionState.CHECKING) return
         binding.serverUrlInput.setText(pairing.discoveryInput)
         binding.serverUrlInput.setSelection(binding.serverUrlInput.length())
-        connectionSetup.check(pairing)
+        checkWithPermission(pairing)
+    }
+
+    private fun checkWithPermission(pairing: ConnectPairingPayload?) {
+        if (accessCheck?.isActive == true) return
+        val setup = connectionSetup.setup.value
+        accessCheck = lifecycleScope.launch {
+            val hostname = try {
+                DiscoveryInputParser.parse(setup.input).hostname
+            } catch (_: DiscoveryException) {
+                ""
+            }
+            val blocked = hostname.isNotEmpty() && !LocalNetworkAccess.permissionGranted(this@ConnectionActivity) &&
+                withContext(Dispatchers.IO) { LocalNetworkAccess.isLocalDestination(hostname) }
+            if (connectionSetup.setup.value !== setup || isFinishing) return@launch
+            val allowed = !blocked || localNetworkPermission.request()
+            if (connectionSetup.setup.value !== setup || isFinishing) return@launch
+            if (allowed) connectionSetup.check(pairing)
+            else localNetworkPermission.showDenied(binding.root)
+        }
     }
 
     private fun showScanError(message: String) {

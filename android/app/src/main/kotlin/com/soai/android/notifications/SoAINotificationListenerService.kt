@@ -21,6 +21,7 @@ import com.soai.android.SoAIApplication
 import com.soai.android.data.AppPreferences
 import com.soai.android.network.HttpClientFactory
 import com.soai.android.network.HttpClientRelease
+import com.soai.android.network.LocalNetworkAccess
 import com.soai.android.web.SoAISessionCookies
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -34,6 +35,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.withContext
 
 class SoAINotificationListenerService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -90,7 +92,7 @@ class SoAINotificationListenerService : Service() {
                 do {
                     outcome = runListener(listenerServerUrl)
                 } while (isActive && outcome != SessionConnectionOutcome.AUTHENTICATION_REVOKED &&
-                    outcome != SessionConnectionOutcome.FAILED && listenerAllowed(listenerServerUrl))
+                    outcome != SessionConnectionOutcome.FAILED && canConnect(listenerServerUrl))
             } catch (exception: CancellationException) {
                 throw exception
             } catch (exception: Exception) {
@@ -142,7 +144,7 @@ class SoAINotificationListenerService : Service() {
         val restClient = HttpClientFactory.createPinnedRest(prefs)
         val apiClient = SoAINotificationApiClient(restClient, CookieManager.getInstance()::getCookie)
         try {
-            while (currentCoroutineContext().isActive && listenerAllowed(serverUrl)) {
+            while (currentCoroutineContext().isActive && canConnect(serverUrl)) {
                 while (networkChanges.tryReceive().isSuccess) Unit
                 val connection = SoAINotificationConnection(
                     serverUrl,
@@ -159,10 +161,10 @@ class SoAINotificationListenerService : Service() {
                     onStatus = ::showConnectionStatus
                 )
                 showConnectionStatus(NotificationConnectionStatus.CONNECTING)
-                val outcome = connection.run(webSocketClient, networkChanges) { listenerAllowed(serverUrl) }
+                val outcome = connection.run(webSocketClient, networkChanges) { canConnect(serverUrl) }
                 lastOutcome = outcome
                 if (outcome == SessionConnectionOutcome.AUTHENTICATION_REVOKED || outcome == SessionConnectionOutcome.FAILED) break
-                if (!currentCoroutineContext().isActive || !listenerAllowed(serverUrl)) break
+                if (!currentCoroutineContext().isActive || !canConnect(serverUrl)) break
                 if (outcome == SessionConnectionOutcome.NETWORK_CHANGED) continue
                 backoffMillis = ReconnectBackoff.next(backoffMillis, connection.connectionLifetimeMillis)
                 withTimeoutOrNull(ReconnectBackoff.jittered(backoffMillis)) { networkChanges.receive() }
@@ -183,6 +185,11 @@ class SoAINotificationListenerService : Service() {
             SoAINotificationPresenter.buildForegroundNotification(this, status)
         )
     }
+
+    private suspend fun canConnect(serverUrl: String): Boolean =
+        listenerAllowed(serverUrl) && withContext(Dispatchers.IO) {
+            !LocalNetworkAccess.serverBlocked(this@SoAINotificationListenerService, serverUrl)
+        }
 
     private fun listenerAllowed(serverUrl: String?): Boolean {
         if (!prefs.androidNotificationsEnabled || prefs.incognitoMode || !prefs.hasConnectedServer()) return false

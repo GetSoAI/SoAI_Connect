@@ -25,6 +25,7 @@ import com.soai.android.web.SoAISessionCookies
 
 class SettingsActivity : AppCompatActivity() {
 
+    private val localNetworkPermission = LocalNetworkPermission(this)
     private lateinit var binding: ActivitySettingsBinding
     private lateinit var prefs: AppPreferences
     private lateinit var wakeOnLanSettings: WakeOnLanSettings
@@ -41,6 +42,7 @@ class SettingsActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        localNetworkPermission.restoreState(savedInstanceState)
 
         binding = ActivitySettingsBinding.inflate(layoutInflater)
         setContentView(binding.root)
@@ -61,11 +63,16 @@ class SettingsActivity : AppCompatActivity() {
         )
         setupSwitches()
         setupButtons()
-        wakeOnLanSettings = WakeOnLanSettings(this, binding, prefs, ::showMessage)
+        wakeOnLanSettings = WakeOnLanSettings(this, binding, prefs, localNetworkPermission, ::showMessage)
         wakeOnLanSettings.initialize()
-        sessionController = SettingsSessionController(this, binding, prefs, dialogs, ::showMessage)
+        sessionController = SettingsSessionController(this, binding, prefs, dialogs, localNetworkPermission, ::showMessage)
         sessionController.initialize()
         updateTrustedCertificateUI()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        localNetworkPermission.saveState(outState)
+        super.onSaveInstanceState(outState)
     }
 
     override fun onPause() {

@@ -58,7 +58,7 @@ object SoAIWebChromeClientFactory {
 
             override fun onPermissionRequest(request: PermissionRequest?) {
                 val permissionRequest = request ?: return
-                permissions.handleRequest(permissionRequest)
+                permissions.handleRequest(permissionRequest, host.webView)
             }
 
             override fun onPermissionRequestCanceled(request: PermissionRequest?) {

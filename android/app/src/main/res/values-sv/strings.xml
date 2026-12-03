@@ -185,4 +185,6 @@
     <string name="session_action_rejected">Begäran avvisades. Kontrollera uppgifterna och sessionen och försök igen.</string>
     <string name="session_action_failed">Åtgärden kunde inte slutföras. Försök igen.</string>
     <string name="notifications_blocked_settings">Blockerat av Android. Tryck för att öppna inställningarna.</string>
+    <string name="local_network_access_required">Tillåt åtkomst till det lokala nätverket i Android-inställningarna för att nå din lokala server.</string>
+    <string name="local_network_access_optional">Kontrollera nätverksbehörigheten i Android om din server finns i det lokala nätverket.</string>
 </resources>

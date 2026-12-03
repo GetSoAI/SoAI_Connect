@@ -185,4 +185,6 @@
     <string name="session_action_rejected">Yêu cầu bị từ chối. Kiểm tra dữ liệu và phiên rồi thử lại.</string>
     <string name="session_action_failed">Không thể hoàn tất thao tác này. Hãy thử lại.</string>
     <string name="notifications_blocked_settings">Bị Android chặn. Nhấn để mở cài đặt.</string>
+    <string name="local_network_access_required">Cho phép truy cập mạng cục bộ trong cài đặt Android để kết nối với máy chủ cục bộ.</string>
+    <string name="local_network_access_optional">Nếu máy chủ nằm trên mạng cục bộ, hãy kiểm tra quyền truy cập mạng cục bộ của Android.</string>
 </resources>

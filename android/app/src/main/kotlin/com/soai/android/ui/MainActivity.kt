@@ -33,6 +33,7 @@ import com.soai.android.web.WebViewHost
 
 class MainActivity : AppCompatActivity() {
 
+    private val localNetworkPermission = LocalNetworkPermission(this)
     private lateinit var binding: ActivityMainBinding
     private lateinit var prefs: AppPreferences
     private lateinit var mainHost: WebViewHost
@@ -90,6 +91,7 @@ class MainActivity : AppCompatActivity() {
         },
         onPopupDismissed = { webView ->
             fileChooser.cancelFor(webView)
+            permissionMediator.cancelFor(webView)
             trustController.cancelFor(webView)
         }
     )
@@ -100,6 +102,10 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         fileChooser.restoreState(savedInstanceState)
+        permissionMediator.restoreAndroidRequestInFlight(
+            savedInstanceState?.getBoolean("capture_permission_in_flight") == true
+        )
+        localNetworkPermission.restoreState(savedInstanceState)
         SoAIWindowSystemBars.hideStatusBar(window)
         prefs = AppPreferences.getInstance(this)
         if (!prefs.hasConnectedServer()) {
@@ -118,6 +124,7 @@ class MainActivity : AppCompatActivity() {
             dialogs = dialogs,
             popupController = popupController,
             trustController = trustController,
+            localNetworkPermission = localNetworkPermission,
             mainHost = { mainHost },
             recreateMainWebView = { loadImmediately -> recreateMainWebView(loadImmediately) },
             showMessage = ::showSnackbar
@@ -200,6 +207,8 @@ class MainActivity : AppCompatActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         fileChooser.saveState(outState)
+        outState.putBoolean("capture_permission_in_flight", permissionMediator.hasAndroidRequestInFlight())
+        localNetworkPermission.saveState(outState)
         super.onSaveInstanceState(outState)
     }
 

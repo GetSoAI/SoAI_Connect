@@ -190,6 +190,7 @@ class DiscoveryService(
 
     private suspend fun probeBackendWithSchemes(hostname: String, port: Int, preferredScheme: String?): DiscoveryResult {
         val endpointResponseSchemes = mutableListOf<String>()
+        var deferredFallback: DiscoveryResult? = null
         var transientSoAIFailure = false
         for (scheme in buildPreferredSchemeList(preferredScheme)) {
             val probe = withTimeoutOrNull(SCHEME_PHASE_TIMEOUT) {
@@ -200,11 +201,18 @@ class DiscoveryService(
             }
             if (probe.rejectedNonSoAI || probe.transientSoAIFailure) {
                 endpointResponseSchemes.add(scheme)
+                if (preferredScheme != null) {
+                    val discovered = probeDiscoveryPayload(hostname, port, scheme)
+                    if (discovered.result?.scheme == scheme) return discovered.result
+                    transientSoAIFailure = transientSoAIFailure || discovered.transientInstanceId != null
+                    if (discovered.result != null) deferredFallback = deferredFallback ?: discovered.result
+                }
             }
             transientSoAIFailure = transientSoAIFailure || probe.transientSoAIFailure
         }
 
-        if (endpointResponseSchemes.isNotEmpty()) {
+        deferredFallback?.let { return it }
+        if (preferredScheme == null && endpointResponseSchemes.isNotEmpty()) {
             for (scheme in endpointResponseSchemes) {
                 probeDiscoveryPayload(hostname, port, scheme).result?.let { result -> return result }
             }

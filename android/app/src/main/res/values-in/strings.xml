@@ -185,4 +185,6 @@
     <string name="session_action_rejected">Permintaan ditolak. Periksa masukan dan sesi, lalu coba lagi.</string>
     <string name="session_action_failed">Tindakan ini tidak dapat diselesaikan. Coba lagi.</string>
     <string name="notifications_blocked_settings">Diblokir oleh Android. Ketuk untuk membuka setelan.</string>
+    <string name="local_network_access_required">Izinkan akses jaringan lokal di setelan Android untuk menjangkau server lokal Anda.</string>
+    <string name="local_network_access_optional">Jika server berada di jaringan lokal, periksa izin jaringan lokal Android.</string>
 </resources>

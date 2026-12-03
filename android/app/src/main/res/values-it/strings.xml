@@ -198,4 +198,6 @@
     <string name="session_action_rejected">Richiesta rifiutata. Controlla i dati e la sessione, poi riprova.</string>
     <string name="session_action_failed">Impossibile completare questa azione. Riprova.</string>
     <string name="notifications_blocked_settings">Bloccate da Android. Tocca per aprire le impostazioni.</string>
+    <string name="local_network_access_required">Consenti l’accesso alla rete locale nelle impostazioni di Android per raggiungere il tuo server locale.</string>
+    <string name="local_network_access_optional">Se il server è sulla rete locale, controlla il relativo permesso nelle impostazioni di Android.</string>
 </resources>

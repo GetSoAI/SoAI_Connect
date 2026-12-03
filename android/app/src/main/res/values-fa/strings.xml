@@ -198,4 +198,6 @@
     <string name="session_action_rejected">درخواست رد شد. ورودی و نشست را بررسی کنید و دوباره تلاش کنید.</string>
     <string name="session_action_failed">این کار انجام نشد. دوباره تلاش کنید.</string>
     <string name="notifications_blocked_settings">توسط Android مسدود شده است. برای باز کردن تنظیمات ضربه بزنید.</string>
+    <string name="local_network_access_required">برای اتصال به سرور محلی، دسترسی به شبکه محلی را در تنظیمات Android مجاز کنید.</string>
+    <string name="local_network_access_optional">اگر سرور در شبکه محلی است، مجوز شبکه محلی Android را بررسی کنید.</string>
 </resources>

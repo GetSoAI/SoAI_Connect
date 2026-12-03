@@ -185,4 +185,6 @@
     <string name="session_action_rejected">İstek reddedildi. Girdiyi ve oturumu kontrol edip yeniden deneyin.</string>
     <string name="session_action_failed">Bu işlem tamamlanamadı. Yeniden deneyin.</string>
     <string name="notifications_blocked_settings">Android tarafından engellendi. Ayarları açmak için dokunun.</string>
+    <string name="local_network_access_required">Yerel sunucunuza bağlanmak için Android ayarlarında yerel ağ erişimine izin verin.</string>
+    <string name="local_network_access_optional">Sunucunuz yerel ağdaysa Android’in yerel ağ iznini kontrol edin.</string>
 </resources>

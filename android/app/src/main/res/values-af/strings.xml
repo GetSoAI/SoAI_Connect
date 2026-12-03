@@ -185,4 +185,6 @@
     <string name="session_action_rejected">Versoek geweier. Kontroleer jou invoer en sessie en probeer weer.</string>
     <string name="session_action_failed">Kon nie hierdie aksie voltooi nie. Probeer weer.</string>
     <string name="notifications_blocked_settings">Deur Android geblokkeer. Tik om instellings oop te maak.</string>
+    <string name="local_network_access_required">Laat plaaslike netwerktoegang in Android-instellings toe om jou plaaslike bediener te bereik.</string>
+    <string name="local_network_access_optional">Kontroleer Android se plaaslike netwerktoestemming as jou bediener op die plaaslike netwerk is.</string>
 </resources>

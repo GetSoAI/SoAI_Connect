@@ -185,4 +185,6 @@
     <string name="session_action_rejected">Żądanie odrzucone. Sprawdź dane i sesję, a następnie spróbuj ponownie.</string>
     <string name="session_action_failed">Nie udało się wykonać tej czynności. Spróbuj ponownie.</string>
     <string name="notifications_blocked_settings">Zablokowane przez Androida. Dotknij, aby otworzyć ustawienia.</string>
+    <string name="local_network_access_required">Aby połączyć się z serwerem lokalnym, zezwól na dostęp do sieci lokalnej w ustawieniach Androida.</string>
+    <string name="local_network_access_optional">Jeśli serwer jest w sieci lokalnej, sprawdź uprawnienie do sieci lokalnej w Androidzie.</string>
 </resources>
