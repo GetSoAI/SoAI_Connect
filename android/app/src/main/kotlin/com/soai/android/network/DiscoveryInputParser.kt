@@ -68,7 +68,7 @@ internal object DiscoveryInputParser {
             return invalidInput()
         }
         val parsed = parseAuthority(authority, asciiPort = true) ?: return invalidInput()
-        val hostAuthority = if (parsed.port == null) authority else authority.substringBeforeLast(':')
+        val hostAuthority = formatHost(parsed.hostname)
         val uri = try {
             URI("$scheme://$hostAuthority${remainder.substring(authority.length)}")
         } catch (_: URISyntaxException) {
@@ -83,7 +83,7 @@ internal object DiscoveryInputParser {
         if (input.isBlank() || input.contains('@')) return null
         if (input.startsWith('[')) {
             val closingBracket = input.indexOf(']')
-            if (closingBracket <= 1) return null
+            if (closingBracket <= 1 || !input.substring(1, closingBracket).contains(':')) return null
             val hostname = normalizeHostname(input.substring(1, closingBracket)) ?: return null
             val suffix = input.substring(closingBracket + 1)
             if (suffix.isEmpty()) return ParsedAuthority(hostname, null)

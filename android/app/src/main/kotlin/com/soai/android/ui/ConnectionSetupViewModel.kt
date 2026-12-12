@@ -42,23 +42,30 @@ internal class ConnectionSetupViewModel : ViewModel() {
     fun restore(input: String, pairing: ConnectPairingPayload?) {
         if (initialized) return
         initialized = true
-        edit(input)
-        if (pairing?.discoveryInput == input.trim()) {
-            mutableSetup.value = mutableSetup.value.copy(pairing = pairing)
-        }
+        reset(input, pairing?.takeIf { it.discoveryInput == input.trim() })
+    }
+
+    fun scan(pairing: ConnectPairingPayload) {
+        reset(pairing.discoveryInput, pairing)
     }
 
     fun edit(input: String) {
         if (input == mutableSetup.value.input) return
+        reset(input, null)
+    }
+
+    private fun reset(input: String, pairing: ConnectPairingPayload?) {
         probe?.cancel()
         mutableSetup.value = ConnectionSetup(
             input = input,
+            pairing = pairing,
             state = if (input.isBlank()) ConnectionState.IDLE else ConnectionState.READY
         )
     }
 
-    fun check(pairing: ConnectPairingPayload? = mutableSetup.value.pairing) {
+    fun check() {
         val current = mutableSetup.value
+        val pairing = current.pairing
         val input = current.input.trim()
         if (input.isEmpty() || current.state == ConnectionState.CHECKING) return
         val checking = ConnectionSetup(current.input, ConnectionState.CHECKING, pairing = pairing)
@@ -69,11 +76,9 @@ internal class ConnectionSetupViewModel : ViewModel() {
                 when (pairing?.let { QrAutoConnectPolicy.decide(it, result) }) {
                     QrConnectDecision.INSTANCE_MISMATCH ->
                         checking.copy(state = ConnectionState.ERROR, instanceMismatch = true)
-                    QrConnectDecision.REVIEW ->
-                        checking.copy(state = ConnectionState.VERIFIED, result = result, pairing = null)
                     QrConnectDecision.AUTO_CONNECT ->
                         checking.copy(state = ConnectionState.VERIFIED, result = result, autoConnect = true)
-                    null -> checking.copy(state = ConnectionState.VERIFIED, result = result)
+                    QrConnectDecision.REVIEW, null -> checking.copy(state = ConnectionState.VERIFIED, result = result)
                 }
             } catch (exception: CancellationException) {
                 throw exception

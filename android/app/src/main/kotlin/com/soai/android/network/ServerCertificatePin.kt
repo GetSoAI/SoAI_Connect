@@ -20,7 +20,7 @@ object ServerCertificatePin {
     ): Boolean {
         return !serverOrigin.isNullOrBlank() &&
             !serverInstanceId.isNullOrBlank() &&
-            serverOrigin == pinnedOrigin &&
+            ServerOrigin.matchesStoredOrigin(serverOrigin, pinnedOrigin) &&
             serverInstanceId == pinnedInstanceId
     }
 

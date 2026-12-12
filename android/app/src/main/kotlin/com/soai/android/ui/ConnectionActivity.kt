@@ -144,18 +144,20 @@ class ConnectionActivity : AppCompatActivity() {
             binding.serverUrlLayout.error = getString(R.string.error_empty_url)
         } else {
             binding.serverUrlLayout.error = null
-            checkWithPermission(connectionSetup.setup.value.pairing)
+            checkWithPermission()
         }
     }
 
     private fun applyScannedPairing(pairing: ConnectPairingPayload) {
         if (!::binding.isInitialized || connectionSetup.setup.value.state == ConnectionState.CHECKING) return
+        accessCheck?.cancel()
+        connectionSetup.scan(pairing)
         binding.serverUrlInput.setText(pairing.discoveryInput)
         binding.serverUrlInput.setSelection(binding.serverUrlInput.length())
-        checkWithPermission(pairing)
+        checkWithPermission()
     }
 
-    private fun checkWithPermission(pairing: ConnectPairingPayload?) {
+    private fun checkWithPermission() {
         if (accessCheck?.isActive == true) return
         val setup = connectionSetup.setup.value
         accessCheck = lifecycleScope.launch {
@@ -169,7 +171,7 @@ class ConnectionActivity : AppCompatActivity() {
             if (connectionSetup.setup.value !== setup || isFinishing) return@launch
             val allowed = !blocked || localNetworkPermission.request()
             if (connectionSetup.setup.value !== setup || isFinishing) return@launch
-            if (allowed) connectionSetup.check(pairing)
+            if (allowed) connectionSetup.check()
             else localNetworkPermission.showDenied(binding.root)
         }
     }

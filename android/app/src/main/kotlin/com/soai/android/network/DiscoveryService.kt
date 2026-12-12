@@ -214,7 +214,9 @@ class DiscoveryService(
         deferredFallback?.let { return it }
         if (preferredScheme == null && endpointResponseSchemes.isNotEmpty()) {
             for (scheme in endpointResponseSchemes) {
-                probeDiscoveryPayload(hostname, port, scheme).result?.let { result -> return result }
+                val discovered = probeDiscoveryPayload(hostname, port, scheme)
+                discovered.result?.let { return it }
+                transientSoAIFailure = transientSoAIFailure || discovered.transientInstanceId != null
             }
         }
         if (transientSoAIFailure) {

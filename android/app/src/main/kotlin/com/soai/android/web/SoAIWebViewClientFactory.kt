@@ -47,8 +47,12 @@ object SoAIWebViewClientFactory {
                     CookieManager.getInstance().flush()
                 }
                 val failureResource = pageLoad.onFinished()
-                if (failureResource == null) owner.onPageFinished(host.webView)
-                else host.showError(context.getString(failureResource))
+                if (failureResource == null) {
+                    host.onPageLoaded()
+                    owner.onPageFinished(host.webView)
+                } else {
+                    host.showError(context.getString(failureResource))
+                }
             }
 
             override fun onReceivedError(

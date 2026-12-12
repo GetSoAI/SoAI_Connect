@@ -86,6 +86,7 @@ class MainActivity : AppCompatActivity() {
 
     private val popupController = PopupWebViewController(
         activity = this,
+        serverUri = { serverUri },
         configureHost = { host, onTitleChanged ->
             configureWebViewHost(host, isMain = false, onTitleChanged = onTitleChanged)
         },
@@ -172,6 +173,7 @@ class MainActivity : AppCompatActivity() {
             if (!permissionMediator.hasPendingRequest()) {
                 mainHost.webView.onPause()
             }
+            mainHost.backNavigation.cancel()
             popupController.pauseAll()
         }
         super.onPause()
@@ -255,11 +257,13 @@ class MainActivity : AppCompatActivity() {
     private fun setupBackPressHandler() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (mainHost.webView.canGoBack()) {
-                    mainHost.webView.goBack()
-                } else {
+                mainHost.handleBack(serverUri) {
                     isEnabled = false
-                    onBackPressedDispatcher.onBackPressed()
+                    try {
+                        onBackPressedDispatcher.onBackPressed()
+                    } finally {
+                        isEnabled = true
+                    }
                 }
             }
         })

@@ -7,6 +7,7 @@ class SoAINotificationStreamCoordinator(private val seenStore: SoAINotificationS
     private val lock = Any()
     private val bufferedCreated = mutableListOf<SoAINotificationRecord>()
     private val suppressedIds = mutableSetOf<String>()
+    private val seenBeforeSync = seenStore.snapshot().toSet()
     private var initialSyncComplete = false
     private var clearBarrierMs = 0L
 
@@ -47,16 +48,13 @@ class SoAINotificationStreamCoordinator(private val seenStore: SoAINotificationS
 
     fun onUnreadFetched(records: List<SoAINotificationRecord>, baseline: Boolean): List<SoAINotificationRecord> {
         return synchronized(lock) {
-            if (baseline) {
-                val bufferedIds = bufferedCreated.map { record -> record.id }.toSet()
-                val historicalIds = records.map { record -> record.id }.filter { id -> id !in bufferedIds }
-                seenStore.remember(historicalIds)
-                emptyList()
-            } else {
-                records
-                    .sortedBy { record -> record.createdAtMs }
-                    .filter { record -> shouldPostLocked(record) }
-            }
+            val ordered = records.sortedWith(compareBy({ it.createdAtMs }, { it.id }))
+            val bufferedIds = if (baseline) bufferedCreated.mapTo(mutableSetOf()) { it.id } else emptySet()
+            val unread = ordered.filterNot { it.id in bufferedIds }.distinctBy { it.id }
+            val pending = if (baseline) emptyList() else unread.filterNot(::blocked)
+            val liveIds = seenStore.snapshot().filterNot { it in seenBeforeSync || it in suppressedIds }
+            seenStore.remember(unread.map { it.id } + liveIds, refreshOrder = true)
+            pending
         }
     }
 
@@ -69,11 +67,12 @@ class SoAINotificationStreamCoordinator(private val seenStore: SoAINotificationS
         }
     }
 
+    private fun blocked(record: SoAINotificationRecord): Boolean =
+        record.createdAtMs <= clearBarrierMs || record.id in suppressedIds || seenStore.isSeen(record.id)
+
     private fun shouldPostLocked(record: SoAINotificationRecord): Boolean {
-        val blocked = record.createdAtMs <= clearBarrierMs ||
-            record.id in suppressedIds ||
-            seenStore.isSeen(record.id)
+        val post = !blocked(record)
         seenStore.remember(record.id)
-        return !blocked
+        return post
     }
 }

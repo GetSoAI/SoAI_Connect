@@ -28,24 +28,17 @@ class SoAINotificationSeenStore(private val storage: SoAINotificationSeenStorage
         remember(listOf(id))
     }
 
-    fun remember(ids: Collection<String>) {
+    fun remember(ids: Collection<String>, refreshOrder: Boolean = false) {
         val normalized = ids.map { id -> id.trim() }.filter { id -> id.isNotBlank() }
         if (normalized.isEmpty()) return
         synchronized(lock) {
-            var changed = false
-            normalized.forEach { id ->
-                if (!seenIds.contains(id)) {
-                    seenIds.add(id)
-                    changed = true
-                }
-            }
-            while (seenIds.size > MAX_SEEN_IDS) {
-                seenIds.remove(seenIds.first())
-                changed = true
-            }
-            if (changed) {
-                storage.notificationSeenIds = seenIds.toList()
-            }
+            if (!refreshOrder && seenIds.containsAll(normalized)) return
+            val previous = seenIds.toList()
+            if (refreshOrder) seenIds.removeAll(normalized.toSet())
+            seenIds.addAll(normalized)
+            while (seenIds.size > MAX_SEEN_IDS) seenIds.remove(seenIds.first())
+            val updated = seenIds.toList()
+            if (previous != updated) storage.notificationSeenIds = updated
         }
     }
 

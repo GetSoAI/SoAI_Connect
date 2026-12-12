@@ -3,12 +3,14 @@
 package com.soai.android.web
 
 import android.app.Dialog
+import android.net.Uri
 import android.os.Message
-import android.view.KeyEvent
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.webkit.WebView
 import android.webkit.WebView.WebViewTransport
+import androidx.activity.ComponentDialog
+import androidx.activity.addCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import com.soai.android.R
@@ -18,11 +20,12 @@ import com.soai.android.ui.SoAIWindowSystemBars
 
 class PopupWebViewController(
     private val activity: AppCompatActivity,
+    private val serverUri: () -> Uri?,
     private val configureHost: (WebViewHost, (String) -> Unit) -> Unit,
     private val onPopupDismissed: (WebView) -> Unit
 ) {
 
-    private val dialogsByWebView = mutableMapOf<WebView, Dialog>()
+    private val popups = mutableMapOf<WebView, Popup>()
 
     fun open(resultMessage: Message, isUserGesture: Boolean): Boolean {
         if (!isUserGesture || activity.isFinishing || activity.isDestroyed) return false
@@ -36,35 +39,38 @@ class PopupWebViewController(
     }
 
     fun close(webView: WebView) {
-        val dialog = dialogsByWebView[webView] ?: return
+        val dialog = popups[webView]?.dialog ?: return
         dialog.dismiss()
     }
 
     fun dismissAll() {
-        dialogsByWebView.values.toList().forEach { dialog -> dialog.dismiss() }
-        dialogsByWebView.clear()
+        popups.values.toList().forEach { popup -> popup.dialog.dismiss() }
+        popups.clear()
     }
 
     fun clearSslPreferences() {
-        dialogsByWebView.keys.forEach { webView -> webView.clearSslPreferences() }
+        popups.keys.forEach { webView -> webView.clearSslPreferences() }
     }
 
     fun pauseAll() {
-        dialogsByWebView.keys.forEach { webView -> webView.onPause() }
+        popups.values.forEach { popup ->
+            popup.host.backNavigation.cancel()
+            popup.host.webView.onPause()
+        }
     }
 
     fun resumeAll() {
-        dialogsByWebView.keys.forEach { webView -> webView.onResume() }
+        popups.keys.forEach { webView -> webView.onResume() }
     }
 
     fun handleRenderProcessCrash(webView: WebView): Boolean {
-        val dialog = dialogsByWebView[webView] ?: return false
+        val dialog = popups[webView]?.dialog ?: return false
         dialog.dismiss()
         return true
     }
 
     private fun createPopup(): Popup {
-        val dialog = Dialog(activity, R.style.Theme_SoAI_FullScreenDialog)
+        val dialog = ComponentDialog(activity, R.style.Theme_SoAI_FullScreenDialog)
         val popupBinding = DialogPopupWebviewBinding.inflate(activity.layoutInflater)
         dialog.setContentView(popupBinding.root)
         dialog.setOnShowListener {
@@ -107,25 +113,18 @@ class PopupWebViewController(
         }
 
         dialog.setOnDismissListener {
-            dialogsByWebView.remove(host.webView)
+            popups.remove(host.webView)
             onPopupDismissed(host.webView)
             host.destroy()
         }
 
-        dialog.setOnKeyListener { _, keyCode, event ->
-            if (keyCode != KeyEvent.KEYCODE_BACK || event.action != KeyEvent.ACTION_UP) {
-                return@setOnKeyListener false
-            }
-            if (host.webView.canGoBack()) {
-                host.webView.goBack()
-            } else {
-                dialog.dismiss()
-            }
-            true
+        dialog.onBackPressedDispatcher.addCallback(dialog) {
+            host.handleBack(serverUri()) { dialog.dismiss() }
         }
 
-        dialogsByWebView[host.webView] = dialog
-        return Popup(dialog, host)
+        val popup = Popup(dialog, host)
+        popups[host.webView] = popup
+        return popup
     }
 
     private data class Popup(val dialog: Dialog, val host: WebViewHost)

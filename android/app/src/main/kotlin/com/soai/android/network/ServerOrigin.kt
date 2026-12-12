@@ -5,6 +5,7 @@ package com.soai.android.network
 
 import android.net.Uri
 import java.net.URI
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 object ServerOrigin {
 
@@ -41,9 +42,23 @@ object ServerOrigin {
         if (normalizedHost.isBlank()) return null
         val port = normalizePort(normalizedScheme, requestedPort)
         if (port == -1) return null
-        val formattedHost = if (normalizedHost.contains(":")) "[$normalizedHost]" else normalizedHost
+        val formattedHost = if (normalizedHost.contains(':')) {
+            if (!ipv6Literal.matches(normalizedHost)) return null
+            val literal = "http://[$normalizedHost]/".toHttpUrlOrNull()?.host ?: return null
+            if (':' !in literal) return null
+            "[$literal]"
+        } else normalizedHost
         return "$normalizedScheme://$formattedHost:$port"
     }
+
+    internal fun matchesStoredOrigin(current: String, stored: String?): Boolean {
+        if (current == stored) return true
+        if (stored == null || !ipv6Origin.matches(current) || !ipv6Origin.matches(stored)) return false
+        return normalize(current) == (normalize(stored) ?: return false)
+    }
+
+    private val ipv6Literal = Regex("[0-9a-fA-F:.]+")
+    private val ipv6Origin = Regex("""https?://\[${ipv6Literal.pattern}]:[0-9]{1,5}""")
 
     fun isSameOrigin(a: Uri, b: Uri): Boolean {
         val originA = normalize(a) ?: return false

@@ -1,5 +1,26 @@
 # SoAI Connect Release Notes
 
+## 1.0.8
+
+SoAI Connect 1.0.8 adds Android Back support for WebUI menus, dialogs, and sidebars. It also fixes connection setup and repeated notifications.
+
+### Highlights
+
+- On servers with WebUI support for Android Back, you can close the conversation list in Chat or dismiss a confirmation without leaving the page underneath. Back closes one item at a time, including in pop-up windows.
+
+### Improvements
+
+- Source builds use Gradle 9.9.4.
+
+### Fixes
+
+- Going back from a page that failed to load could leave a blank screen. The previous page is now visible again when it loads.
+- If Android interrupts QR setup to ask for local network access, retrying still checks that the server matches the scanned code.
+- Connect recognizes the same IPv6 address in full and shortened form when checking the server address and saved certificate.
+- You can enter internationalized hostnames with `http://` or `https://`.
+- When you enter a discovery port without a protocol, Connect now reports when the server is starting up or shutting down.
+- With 500 or more unread notifications, reconnecting after a new alert arrived could bring back old alerts. Connect now keeps track of the most recent alerts across reconnects.
+
 ## 1.0.7
 
 SoAI Connect 1.0.7 restores local server access on Android 17 and fixes issues with server discovery, capture permissions, notifications, and Wake-on-LAN.
