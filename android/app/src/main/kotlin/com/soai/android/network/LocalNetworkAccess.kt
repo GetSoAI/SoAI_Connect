@@ -27,20 +27,30 @@ internal object LocalNetworkAccess {
     ): Boolean {
         val normalized = hostname.trimEnd('.')
         if (normalized.endsWith(".local", ignoreCase = true)) return true
-        val addresses = try {
-            resolve(normalized)
-        } catch (_: UnknownHostException) {
-            return false
-        } catch (_: SecurityException) {
-            return false
-        }
-        return addresses.isNotEmpty() && addresses.all { address ->
+        return allResolvedAddressesMatch(normalized, resolve) { address ->
             !address.isLoopbackAddress && !address.isAnyLocalAddress &&
-                (address.isSiteLocalAddress || address.isLinkLocalAddress ||
-                    (address.address.size == 16 && (address.address[0].toInt() and 0xfe) == 0xfc))
+                (address.isSiteLocalAddress || address.isLinkLocalAddress || address.isUniqueLocal())
         }
     }
 
     fun isLocalDestination(hostname: String): Boolean =
         isLocalDestination(hostname) { host -> InetAddress.getAllByName(host).toList() }
+}
+
+internal fun InetAddress.isUniqueLocal(): Boolean =
+    address.size == 16 && (address[0].toInt() and 0xfe) == 0xfc
+
+internal fun allResolvedAddressesMatch(
+    hostname: String,
+    resolve: (String) -> List<InetAddress>,
+    matches: (InetAddress) -> Boolean
+): Boolean {
+    val addresses = try {
+        resolve(hostname)
+    } catch (_: UnknownHostException) {
+        return false
+    } catch (_: SecurityException) {
+        return false
+    }
+    return addresses.isNotEmpty() && addresses.all(matches)
 }

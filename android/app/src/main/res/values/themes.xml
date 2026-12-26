@@ -56,6 +56,12 @@
         <item name="android:windowIsFloating">false</item>
         <item name="android:windowNoTitle">true</item>
         <item name="android:windowBackground">?attr/colorSurface</item>
+        <item name="android:windowAnimationStyle">@style/Animation.SoAI.FullScreenDialog</item>
+    </style>
+
+    <style name="Animation.SoAI.FullScreenDialog" parent="">
+        <item name="android:windowEnterAnimation">@anim/page_dialog_enter</item>
+        <item name="android:windowExitAnimation">@anim/page_dialog_exit</item>
     </style>
 
     <style name="Theme.SoAI.Scanner" parent="Theme.SoAI">

@@ -1,32 +1,79 @@
+// WebView configuration, page stages and Back handling for web/WebViewHost.kt.
 // SPDX-License-Identifier: MIT
 
 package com.soai.android.web
 
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.net.Uri
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import android.widget.ProgressBar
-import android.widget.TextView
 import androidx.core.net.toUri
-import androidx.core.view.isGone
+import com.google.android.material.R
+import com.google.android.material.color.MaterialColors
+import com.soai.android.databinding.PageStatusBinding
 import com.soai.android.network.ServerOrigin
+import org.json.JSONObject
 
 class WebViewHost(
-    val webView: WebView,
-    private val progressBar: ProgressBar,
-    private val errorLayout: View,
-    private val errorText: TextView,
-    private val retryButton: View
+    activity: Activity,
+    status: PageStatusBinding,
+    startsCovered: Boolean
 ) {
+    private data class PageFailureNotice(val message: String, val recoverable: Boolean)
+
+    val webView = WebView(activity)
+    private val stages = WebPageStageTracker(if (startsCovered) WebPageStage.LOADING else WebPageStage.CONTENT)
+    private var pageStatus = WebPageStatus(status)
+    private var failureNotice: PageFailureNotice? = null
+    private var retry: () -> Unit = {}
+    private var restoringHistory = false
+    internal val pageLoad = WebPageLoadState()
+    internal var sessionDiscarded = false
+        private set
+    internal var rendererGone = false
+        private set
+    internal var onLoadRequested: () -> Unit = {}
+    internal val themeCrossfade = ThemeCrossfade()
+    internal val backNavigation = WebBackNavigation()
+
+    internal var onFailure: ((recoverable: Boolean, retryAfterMillis: Long?) -> Unit)? = null
+    internal var onContent: () -> Unit = {}
+    internal var onDestroyed: () -> Unit = {}
+
     init {
         WebViewDataCleaner.register(webView)
+        attachTo(status.webViewContainer)
+        renderStage(false)
     }
+
+    internal val active: Boolean
+        get() = !sessionDiscarded && !rendererGone
+
+    internal val acceptsNavigation: Boolean
+        get() = active && !stages.verificationRequired
+
+    internal fun acceptsNavigationFrom(view: WebView?): Boolean = acceptsNavigation && view === webView
+
+    internal val hasLivePage: Boolean
+        get() = stages.stage == WebPageStage.CONTENT
+
+    internal val canOpenRoute: Boolean
+        get() = active && hasLivePage && !stages.navigationPending && pageLoad.accepts(webView.url)
+
+    internal val retainingContent: Boolean get() = stages.stage == WebPageStage.COVERED
+
+    internal val canDismissCover: Boolean
+        get() = stages.canDismissCover
+
+    internal val pageUrl: String?
+        get() = if (rendererGone || stages.stage == WebPageStage.LOADING) null else webView.url
 
     @SuppressLint("SetJavaScriptEnabled")
     fun configure(incognitoMode: Boolean, onRetry: () -> Unit) {
@@ -51,24 +98,35 @@ class WebViewHost(
             allowContentAccess = true
         }
 
-        retryButton.setOnClickListener {
-            showContent()
-            onRetry()
-        }
+        retry = onRetry
+        pageStatus.setRetryAction(onRetry)
     }
 
-    internal val backNavigation = WebBackNavigation()
-    private var restoringHistory = false
+    fun moveTo(status: PageStatusBinding) {
+        pageStatus.release()
+        (webView.parent as? ViewGroup)?.removeView(webView)
+        attachTo(status.webViewContainer)
+        pageStatus = WebPageStatus(status)
+        pageStatus.setRetryAction(retry)
+        renderStage(false)
+        if (stages.navigationPending) showLoadStarted()
+    }
 
     fun handleBack(server: Uri?, leave: () -> Unit) {
+        if (!acceptsNavigation) return leave()
         fun navigate() {
+            if (!acceptsNavigation) return
             if (!webView.canGoBack()) return leave()
-            restoringHistory = webView.isGone
+            onLoadRequested()
+            restoringHistory = !hasLivePage
+            if (restoringHistory) pageLoad.request()
             webView.goBack()
         }
 
         val url = webView.url
-        if (!webView.isShown || url == null || server == null || !ServerOrigin.isSameOrigin(url.toUri(), server)) {
+        if (!hasLivePage || !webView.isShown || url == null || server == null ||
+            !ServerOrigin.isSameOrigin(url.toUri(), server)
+        ) {
             navigate()
             return
         }
@@ -83,56 +141,153 @@ class WebViewHost(
         }
     }
 
-    internal fun onPageLoaded() {
-        if (restoringHistory) showContent()
+    internal fun load(url: String) {
+        stages.onVerified()
+        pageLoad.request(url)
+        webView.loadUrl(url)
     }
 
-    fun showContent() {
-        restoringHistory = false
-        errorLayout.visibility = View.GONE
-        webView.visibility = View.VISIBLE
+    internal fun retryPopup() {
+        if (!active) return
+        stages.onVerified()
+        pageLoad.request(webView.url)
+        webView.reload()
     }
 
-    fun showError(message: String) {
-        restoringHistory = false
+    internal fun rendererLost() {
+        rendererGone = true
+        onLoadRequested()
         backNavigation.cancel()
-        errorLayout.visibility = View.VISIBLE
-        webView.visibility = View.GONE
-        errorText.text = message
+    }
+
+    internal fun onPageStarted() {
+        if (!acceptsNavigation) return
+        onLoadRequested()
+        stages.onNavigationStarted()
+        showLoadStarted()
+    }
+
+    internal fun onPageReady() {
+        if (restoringHistory) stages.onNavigationStarted()
+        if (stages.onContentReady()) revealContent()
+    }
+
+    internal fun restoreVerifiedContent() {
+        if (stages.restoreVerifiedContent()) revealContent()
+    }
+
+    private fun revealContent() {
+        pageStatus.hideProgress()
+        restoringHistory = false
+        failureNotice = null
+        renderStage(true)
+        onContent()
     }
 
     fun showLoadStarted() {
         backNavigation.cancel()
-        progressBar.isIndeterminate = true
-        progressBar.visibility = View.VISIBLE
-        errorLayout.visibility = View.GONE
+        when (stages.stage) {
+            WebPageStage.CONTENT -> pageStatus.showProgress(0)
+            WebPageStage.LOADING -> pageStatus.showLoading(true)
+            WebPageStage.COVERED, WebPageStage.FAILED -> pageStatus.showRetrying(true)
+        }
     }
 
     fun setLoadProgress(progress: Int) {
-        progressBar.isIndeterminate = false
-        progressBar.progress = progress
-        progressBar.visibility = if (progress == PROGRESS_COMPLETE) View.GONE else View.VISIBLE
+        if (!hasLivePage || !stages.navigationPending) return
+        if (progress == PROGRESS_COMPLETE) pageStatus.hideProgress() else pageStatus.showProgress(progress)
+    }
+
+    internal fun settleVerification() {
+        if (!active) return
+        hideLoadProgress()
+        if (pageStatus.retrying) renderStage(false)
     }
 
     fun hideLoadProgress() {
-        progressBar.visibility = View.GONE
+        pageStatus.hideProgress()
+    }
+
+    fun showError(
+        message: String,
+        recoverable: Boolean = false,
+        retryAfterMillis: Long? = null,
+        retainContent: Boolean = false
+    ) {
+        restoringHistory = false
+        backNavigation.cancel()
+        stages.onFailed(retainContent, recoverable)
+        failureNotice = PageFailureNotice(message, recoverable && onFailure != null)
+        renderStage(true)
+        onFailure?.invoke(recoverable, retryAfterMillis)
+    }
+
+    fun discardSession() {
+        if (sessionDiscarded) return
+        sessionDiscarded = true
+        themeCrossfade.cancel()
+        webView.stopLoading()
+        webView.settings.javaScriptEnabled = false
+        webView.loadUrl("about:blank")
+        onLoadRequested()
+        backNavigation.cancel()
+        stages.onSessionDiscarded()
+        renderStage(false)
+    }
+
+    fun openRoute(route: String) {
+        webView.evaluateJavascript("window.location.hash=${JSONObject.quote("#$route")};", null)
     }
 
     fun hardReload() {
-        showContent()
+        pageLoad.request(webView.url)
         webView.clearCache(true)
         webView.reload()
     }
 
     fun destroy() {
+        sessionDiscarded = true
+        themeCrossfade.cancel()
         backNavigation.cancel()
+        pageStatus.release()
+        onDestroyed()
         WebViewDataCleaner.unregister(webView)
-        webView.stopLoading()
-        webView.webChromeClient = WebChromeClient()
-        webView.webViewClient = WebViewClient()
-        webView.clearHistory()
+        if (!rendererGone) {
+            webView.stopLoading()
+            webView.webChromeClient = WebChromeClient()
+            webView.webViewClient = object : WebViewClient() {
+                override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean = true
+            }
+            webView.clearHistory()
+        }
         (webView.parent as? ViewGroup)?.removeView(webView)
         webView.destroy()
+    }
+
+    private fun attachTo(container: ViewGroup) {
+        webView.setBackgroundColor(MaterialColors.getColor(container, R.attr.colorSurface))
+        container.addView(webView, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+    }
+
+    private fun renderStage(animated: Boolean) {
+        val notice = failureNotice
+        webView.importantForAccessibility = if (hasLivePage) {
+            View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+        } else {
+            View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        }
+        when (stages.stage) {
+            WebPageStage.CONTENT -> pageStatus.showContent(animated)
+            WebPageStage.LOADING -> {
+                pageStatus.hideProgress()
+                pageStatus.showLoading(animated)
+            }
+            WebPageStage.COVERED, WebPageStage.FAILED -> {
+                pageStatus.hideProgress()
+                if (notice != null) pageStatus.showFailure(notice.message, notice.recoverable, animated)
+                webView.clearFocus()
+            }
+        }
     }
 
     companion object {

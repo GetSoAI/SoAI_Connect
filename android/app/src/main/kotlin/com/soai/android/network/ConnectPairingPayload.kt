@@ -12,7 +12,7 @@ internal data class ConnectPairingPayload(
     val instanceId: String
 ) {
     val discoveryInput: String
-        get() = "$scheme://${DiscoveryInputParser.formatHost(hostname)}:$port"
+        get() = DiscoveryInputParser.serverUrl(scheme, hostname, port)
 
     val pairingUri: String
         get() = "$PAIRING_SCHEME://${DiscoveryInputParser.formatHost(hostname)}:$port?$VERSION_KEY=$SUPPORTED_VERSION&$SCHEME_KEY=$scheme&$INSTANCE_KEY=$instanceId"

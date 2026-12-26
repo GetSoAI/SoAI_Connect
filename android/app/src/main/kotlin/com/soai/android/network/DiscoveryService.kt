@@ -8,7 +8,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 
@@ -37,6 +36,13 @@ class DiscoveryService(
     private val discoveryTlsReaderClient: OkHttpClient,
     private val discoveryPorts: List<Int> = DISCOVERY_PORTS
 ) {
+
+    init {
+        for (client in listOf(httpClient, discoveryTlsReaderClient)) {
+            val dispatcher = client.dispatcher
+            dispatcher.maxRequestsPerHost = maxOf(dispatcher.maxRequestsPerHost, discoveryPorts.size)
+        }
+    }
 
     private val healthVerifier = BackendHealthVerifier(httpClient, discoveryTlsReaderClient)
 
@@ -128,13 +134,10 @@ class DiscoveryService(
         port: Int,
         scheme: String
     ): DiscoveryPortProbe {
-        val payload = withTimeoutOrNull(SCHEME_PHASE_TIMEOUT) {
-            fetchDiscoveryPayload(hostname, port, scheme)
-        } ?: return DiscoveryPortProbe(result = null, transientInstanceId = null)
-        val probe = withTimeoutOrNull(SCHEME_PHASE_TIMEOUT) {
-            probeBackend(hostname, payload.port, payload.scheme)
-        } ?: return DiscoveryPortProbe(result = null, transientInstanceId = null)
-        val result = probe.result?.takeIf { candidate ->
+        val payload = fetchDiscoveryPayload(hostname, port, scheme)
+            ?: return DiscoveryPortProbe(result = null, transientInstanceId = null)
+        val probe = probeBackend(hostname, payload.port, payload.scheme)
+        val result = (probe as? DiscoveryProbe.Available)?.value?.takeIf { candidate ->
             candidate.instanceId == payload.instanceId &&
                 candidate.scheme == payload.scheme &&
                 candidate.port == payload.port &&
@@ -144,7 +147,7 @@ class DiscoveryService(
         return DiscoveryPortProbe(
             result = result,
             transientInstanceId = payload.instanceId.takeIf {
-                result == null && probe.transientSoAIFailure
+                probe == DiscoveryProbe.TemporarilyUnavailable
             }
         )
     }
@@ -154,38 +157,8 @@ class DiscoveryService(
         port: Int,
         scheme: String
     ): RuntimeEndpointPayload? {
-        val host = DiscoveryInputParser.formatHost(hostname)
-        val discoveryUrl = "$scheme://$host:$port/"
-        val request = Request.Builder().url(discoveryUrl).get().build()
-        val body = readDiscoveryBody(request, scheme) ?: return null
-        return DiscoveryPayloadParser.parse(body)
-    }
-
-    private suspend fun readDiscoveryBody(request: Request, scheme: String): String? {
-        try {
-            return executeHttpCall(httpClient, request) { response ->
-                if (!response.isSuccessful) null else readBoundedBody(response, MAX_DISCOVERY_BODY_BYTES)
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            if (scheme == "https" && isTlsVerificationFailure(e)) {
-                return readDiscoveryBodyIgnoringCertificate(request)
-            }
-            return null
-        }
-    }
-
-    private suspend fun readDiscoveryBodyIgnoringCertificate(request: Request): String? {
-        return try {
-            executeHttpCall(discoveryTlsReaderClient, request) { response ->
-                if (!response.isSuccessful) null else readBoundedBody(response, MAX_DISCOVERY_BODY_BYTES)
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            null
-        }
+        val serverUrl = DiscoveryInputParser.serverUrl(scheme, hostname, port)
+        return healthVerifier.readDiscovery(Request.Builder().url("$serverUrl/").get().build())
     }
 
     private suspend fun probeBackendWithSchemes(hostname: String, port: Int, preferredScheme: String?): DiscoveryResult {
@@ -193,22 +166,20 @@ class DiscoveryService(
         var deferredFallback: DiscoveryResult? = null
         var transientSoAIFailure = false
         for (scheme in buildPreferredSchemeList(preferredScheme)) {
-            val probe = withTimeoutOrNull(SCHEME_PHASE_TIMEOUT) {
-                probeBackend(hostname, port, scheme)
-            } ?: continue
-            if (probe.result != null) {
-                return probe.result
+            val probe = probeBackend(hostname, port, scheme)
+            when (probe) {
+                is DiscoveryProbe.Available -> return probe.value
+                DiscoveryProbe.Unreachable -> continue
+                DiscoveryProbe.TemporarilyUnavailable -> transientSoAIFailure = true
+                DiscoveryProbe.Rejected -> Unit
             }
-            if (probe.rejectedNonSoAI || probe.transientSoAIFailure) {
-                endpointResponseSchemes.add(scheme)
-                if (preferredScheme != null) {
-                    val discovered = probeDiscoveryPayload(hostname, port, scheme)
-                    if (discovered.result?.scheme == scheme) return discovered.result
-                    transientSoAIFailure = transientSoAIFailure || discovered.transientInstanceId != null
-                    if (discovered.result != null) deferredFallback = deferredFallback ?: discovered.result
-                }
+            endpointResponseSchemes.add(scheme)
+            if (preferredScheme != null) {
+                val discovered = probeDiscoveryPayload(hostname, port, scheme)
+                if (discovered.result?.scheme == scheme) return discovered.result
+                transientSoAIFailure = transientSoAIFailure || discovered.transientInstanceId != null
+                deferredFallback = deferredFallback ?: discovered.result
             }
-            transientSoAIFailure = transientSoAIFailure || probe.transientSoAIFailure
         }
 
         deferredFallback?.let { return it }
@@ -228,38 +199,21 @@ class DiscoveryService(
         throw DiscoveryException(DiscoveryFailureReason.NOT_REACHABLE, "$hostname:$port")
     }
 
-    private data class BackendProbe(
-        val result: DiscoveryResult?,
-        val rejectedNonSoAI: Boolean,
-        val transientSoAIFailure: Boolean
-    )
-
     private suspend fun probeBackend(
         hostname: String,
         port: Int,
         scheme: String
-    ): BackendProbe {
-        val host = DiscoveryInputParser.formatHost(hostname)
-        val healthUrl = "$scheme://$host:$port/api/v1/system/health"
-
-        val health = healthVerifier.verifyHealth(healthUrl, scheme = scheme)
-        val endpoint = health.endpoint
-            ?: return BackendProbe(
-                result = null,
-                rejectedNonSoAI = health.rejectedNonSoAI,
-                transientSoAIFailure = health.transientSoAIFailure
-            )
-        if (endpoint.scheme != scheme || endpoint.port != port) {
-            return BackendProbe(
-                result = null,
-                rejectedNonSoAI = true,
-                transientSoAIFailure = false
-            )
+    ): DiscoveryProbe<DiscoveryResult> {
+        val serverUrl = DiscoveryInputParser.serverUrl(scheme, hostname, port)
+        val health = when (val probe = healthVerifier.verifyHealth(serverUrl)) {
+            is DiscoveryProbe.Available -> probe.value
+            is DiscoveryProbe.Failure -> return probe
         }
-
-        return BackendProbe(
-            result = DiscoveryResult(
-                serverUrl = "$scheme://$host:$port",
+        val endpoint = health.endpoint
+        if (!endpoint.matches(scheme, port)) return DiscoveryProbe.Rejected
+        return DiscoveryProbe.Available(
+            DiscoveryResult(
+                serverUrl = serverUrl,
                 port = port,
                 scheme = scheme,
                 tlsStatus = health.tlsStatus,
@@ -270,9 +224,7 @@ class DiscoveryService(
                 fallbackActive = endpoint.fallbackActive,
                 cleartextToPublicHost = scheme == "http" &&
                     !CleartextPolicy.allowsCleartext(hostname)
-            ),
-            rejectedNonSoAI = false,
-            transientSoAIFailure = false
+            )
         )
     }
 
@@ -285,7 +237,5 @@ class DiscoveryService(
     companion object {
         private const val TAG = "DiscoveryService"
         private val DISCOVERY_PORTS = listOf(7950, 7951, 7952, 7953, 7954, 7955, 7956, 7957, 7958, 7959, 7960)
-        private const val SCHEME_PHASE_TIMEOUT = 6_000L
-        private const val MAX_DISCOVERY_BODY_BYTES = 64L * 1024L
     }
 }

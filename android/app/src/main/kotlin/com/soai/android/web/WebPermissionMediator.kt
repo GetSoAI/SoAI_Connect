@@ -22,9 +22,9 @@ class WebPermissionMediator(
 ) {
 
     private var runtimeRequestInFlight = false
-    private var pendingOwner: Any? = null
-    private var pendingRequest: PermissionRequest? = null
-    private var pendingRuntimePermissions: Set<String> = emptySet()
+    private class PendingCapture(val owner: Any?, val request: PermissionRequest, val permissions: Set<String>)
+
+    private var pending: PendingCapture? = null
 
     fun hasAndroidRequestInFlight(): Boolean = runtimeRequestInFlight
 
@@ -33,7 +33,7 @@ class WebPermissionMediator(
     }
 
     fun hasPendingRequest(): Boolean {
-        return pendingRequest != null
+        return pending != null
     }
 
     fun handleRequest(request: PermissionRequest, owner: Any? = null) {
@@ -43,13 +43,7 @@ class WebPermissionMediator(
             return
         }
 
-        val runtimePermissions = request.resources.mapNotNull { resource ->
-            when (resource) {
-                PermissionRequest.RESOURCE_AUDIO_CAPTURE -> Manifest.permission.RECORD_AUDIO
-                PermissionRequest.RESOURCE_VIDEO_CAPTURE -> Manifest.permission.CAMERA
-                else -> null
-            }
-        }.distinct()
+        val runtimePermissions = request.resources.mapNotNull(CAPTURE_PERMISSIONS::get).toSet()
 
         if (runtimePermissions.isEmpty()) {
             writeWarning("Rejected WebView permission request with no supported capture resource")
@@ -71,9 +65,7 @@ class WebPermissionMediator(
             return
         }
 
-        pendingOwner = owner
-        pendingRequest = request
-        pendingRuntimePermissions = runtimePermissions.toSet()
+        pending = PendingCapture(owner, request, runtimePermissions)
         writeDebug("Waiting for Android runtime permission result for WebView capture request")
         runtimeRequestInFlight = true
         try {
@@ -86,21 +78,22 @@ class WebPermissionMediator(
     }
 
     fun handleCanceled(request: PermissionRequest?) {
-        if (pendingRequest == request) {
+        if (pending?.request == request) {
             writeDebug("WebView canceled its pending capture permission request")
-            clearPendingRequest()
+            pending = null
         }
     }
 
     fun onRuntimePermissionsResult(grants: Map<String, Boolean>) {
         if (!runtimeRequestInFlight) return
         runtimeRequestInFlight = false
-        val request = pendingRequest ?: run {
+        val capture = pending ?: run {
             writeDebug("Ignoring runtime permission result without a pending WebView request")
             return
         }
-        val expectedPermissions = pendingRuntimePermissions
-        clearPendingRequest()
+        pending = null
+        val request = capture.request
+        val expectedPermissions = capture.permissions
 
         val allGranted = expectedPermissions.isNotEmpty() && expectedPermissions.all { permission ->
             grants[permission] == true || runtimePermissionGranted(permission)
@@ -116,29 +109,20 @@ class WebPermissionMediator(
     }
 
     fun cancelPending() {
-        if (pendingRequest != null) {
+        if (pending != null) {
             writeDebug("Canceling pending WebView capture permission request")
         }
-        val request = pendingRequest
-        clearPendingRequest()
+        val request = pending?.request
+        pending = null
         request?.deny()
     }
 
     fun cancelFor(owner: Any) {
-        if (pendingOwner === owner) cancelPending()
-    }
-
-    private fun clearPendingRequest() {
-        pendingOwner = null
-        pendingRequest = null
-        pendingRuntimePermissions = emptySet()
+        if (pending?.owner === owner) cancelPending()
     }
 
     private fun grantCaptureResources(request: PermissionRequest) {
-        val allowedResources = request.resources.filter { resource ->
-            resource == PermissionRequest.RESOURCE_AUDIO_CAPTURE ||
-                resource == PermissionRequest.RESOURCE_VIDEO_CAPTURE
-        }.toTypedArray()
+        val allowedResources = request.resources.filter(CAPTURE_PERMISSIONS::containsKey).toTypedArray()
 
         if (allowedResources.isEmpty()) {
             request.deny()
@@ -149,6 +133,10 @@ class WebPermissionMediator(
     }
 
     private companion object {
+        val CAPTURE_PERMISSIONS = mapOf(
+            PermissionRequest.RESOURCE_AUDIO_CAPTURE to Manifest.permission.RECORD_AUDIO,
+            PermissionRequest.RESOURCE_VIDEO_CAPTURE to Manifest.permission.CAMERA
+        )
         const val TAG = "WebPermissionMediator"
     }
 }

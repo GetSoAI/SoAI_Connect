@@ -34,6 +34,12 @@ object SoAINotificationChannels {
         return NotificationManagerCompat.from(context).areNotificationsEnabled()
     }
 
+    internal fun blockedChannel(context: Context): String? = when {
+        !channelAllowed(context, USER_CHANNEL_ID) -> USER_CHANNEL_ID
+        !channelAllowed(context, CONNECTION_CHANNEL_ID) -> CONNECTION_CHANNEL_ID
+        else -> null
+    }
+
     fun channelAllowed(context: Context, channelId: String): Boolean {
         val manager = context.getSystemService(NotificationManager::class.java)
         val channel = manager.getNotificationChannel(channelId) ?: return false

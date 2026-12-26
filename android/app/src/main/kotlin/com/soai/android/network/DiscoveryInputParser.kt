@@ -18,11 +18,7 @@ internal data class DiscoveryInput(
 internal object DiscoveryInputParser {
     fun hasIpv6ZoneIdentifier(input: String): Boolean {
         val trimmed = input.trim()
-        val authority = if (trimmed.contains("://")) {
-            trimmed.substringAfter("://").substringBefore('/').substringBefore('?').substringBefore('#')
-        } else {
-            trimmed.substringBefore('/').substringBefore('?').substringBefore('#')
-        }
+        val authority = authorityOf(trimmed.substringAfter("://"))
         if (authority.contains('@')) return false
         val bracketStart = authority.indexOf('[')
         if (bracketStart >= 0) {
@@ -45,13 +41,14 @@ internal object DiscoveryInputParser {
             return parseUrl(trimmed)
         }
 
-        val authority = trimmed
-            .substringBefore('/')
-            .substringBefore('?')
-            .substringBefore('#')
+        val authority = authorityOf(trimmed)
         val parsedAuthority = parseAuthority(authority) ?: return invalidInput()
         return DiscoveryInput(parsedAuthority.hostname, parsedAuthority.port, null)
     }
+
+    private fun authorityOf(remainder: String) = remainder.substringBefore('/').substringBefore('?').substringBefore('#')
+
+    fun serverUrl(scheme: String, hostname: String, port: Int) = "$scheme://${formatHost(hostname)}:$port"
 
     fun formatHost(hostname: String): String {
         val trimmed = hostname.trim().removeSurrounding("[", "]")
@@ -63,7 +60,7 @@ internal object DiscoveryInputParser {
         val scheme = input.substring(0, separator).lowercase()
         if (scheme != HTTP_SCHEME && scheme != HTTPS_SCHEME) return invalidInput()
         val remainder = input.substring(separator + 3)
-        val authority = remainder.substringBefore('/').substringBefore('?').substringBefore('#')
+        val authority = authorityOf(remainder)
         if (!authority.startsWith('[') && authority.count { character -> character == ':' } > 1) {
             return invalidInput()
         }
@@ -75,7 +72,7 @@ internal object DiscoveryInputParser {
             return invalidInput()
         }
         if (uri.host == null || uri.rawUserInfo != null) return invalidInput()
-        val port = parsed.port ?: if (scheme == HTTPS_SCHEME) HTTPS_DEFAULT_PORT else HTTP_DEFAULT_PORT
+        val port = parsed.port ?: ServerOrigin.defaultPort(scheme)
         return DiscoveryInput(parsed.hostname, port, scheme)
     }
 
@@ -134,6 +131,9 @@ internal object DiscoveryInputParser {
         if (ascii.length > MAX_HOSTNAME_LENGTH || ascii.isBlank()) return null
         val labels = ascii.split('.')
         if (labels.any { label -> label.isEmpty() || label.length > MAX_LABEL_LENGTH || label.startsWith('-') || label.endsWith('-') }) return null
+        if (labels.size == 4 && labels.all { label -> label.all { it in '0'..'9' } } &&
+            labels.any { label -> label.length > 3 || label.toInt() > 255 }
+        ) return null
         return ascii.lowercase()
     }
 
@@ -145,8 +145,6 @@ internal object DiscoveryInputParser {
 
     private const val HTTP_SCHEME = "http"
     private const val HTTPS_SCHEME = "https"
-    private const val HTTP_DEFAULT_PORT = 80
-    private const val HTTPS_DEFAULT_PORT = 443
     private const val MAX_HOSTNAME_LENGTH = 253
     private const val MAX_LABEL_LENGTH = 63
 }

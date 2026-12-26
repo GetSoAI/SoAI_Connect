@@ -2,6 +2,7 @@
 
 package com.soai.android.web
 
+import android.util.Log
 import java.io.File
 
 internal object CameraCaptureFiles {
@@ -19,12 +20,23 @@ internal object CameraCaptureFiles {
         return File(directory, name)
     }
 
+    fun remove(file: File) {
+        if (!file.delete() && file.exists()) Log.w("CameraCaptureFiles", "Unable to remove a temporary capture")
+    }
+
     fun pruneStale(directory: File, nowMillis: Long) {
-        directory.listFiles { file ->
-            file.isFile &&
-                file.name.startsWith(PREFIX) &&
-                file.name.endsWith(SUFFIX) &&
-                nowMillis - file.lastModified() > STALE_AFTER_MILLIS
-        }?.forEach { file -> file.delete() }
+        captures(directory)
+            .filter { file -> nowMillis - file.lastModified() > STALE_AFTER_MILLIS }
+            .forEach(::remove)
+    }
+
+    fun deleteAll(directory: File) {
+        captures(directory).forEach(::remove)
+    }
+
+    private fun captures(directory: File): List<File> {
+        return directory.listFiles { file ->
+            file.isFile && file.name.startsWith(PREFIX) && file.name.endsWith(SUFFIX)
+        }?.toList().orEmpty()
     }
 }

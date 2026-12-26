@@ -19,9 +19,8 @@ internal object CertificateUtils {
 
     fun summarize(sslCertificate: SslCertificate?): CertificateSummary? {
         val source = sslCertificate ?: return null
-        val cert = extractX509Certificate(source) ?: return null
         return try {
-            summarize(cert)
+            summarize(extractX509Certificate(source) ?: return null)
         } catch (exception: Exception) {
             Log.w(TAG, "Unable to summarize server certificate", exception)
             null

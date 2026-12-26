@@ -4,15 +4,11 @@
 package com.soai.android.ui
 
 import android.Manifest
-import android.content.ActivityNotFoundException
-import android.content.Intent
 import android.os.Build
 import android.os.Bundle
-import android.provider.Settings
 import android.view.View
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
-import androidx.core.net.toUri
 import com.google.android.material.snackbar.Snackbar
 import com.soai.android.R
 import com.soai.android.network.LocalNetworkAccess
@@ -54,27 +50,17 @@ internal class LocalNetworkPermission(private val activity: AppCompatActivity) {
         }
     }
 
-    fun showDenied(view: View) {
-        Snackbar.make(view, R.string.local_network_access_required, Snackbar.LENGTH_LONG)
-            .setAction(R.string.settings_title) { openSettings(view) }
-            .show()
-    }
+    fun showDenied(view: View) = showSettingsAction(view, R.string.local_network_access_required)
 
-    fun offerSettings(view: View) {
-        Snackbar.make(view, R.string.local_network_access_optional, Snackbar.LENGTH_LONG)
-            .setAction(R.string.settings_title) { openSettings(view) }
-            .show()
-    }
+    fun offerSettings(view: View) = showSettingsAction(view, R.string.local_network_access_optional)
 
-    fun openSettings(view: View) {
-        try {
-            activity.startActivity(
-                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:${activity.packageName}".toUri())
-            )
-        } catch (_: ActivityNotFoundException) {
-            Snackbar.make(view, R.string.error_opening_link, Snackbar.LENGTH_LONG).show()
-        } catch (_: SecurityException) {
-            Snackbar.make(view, R.string.permission_denied, Snackbar.LENGTH_LONG).show()
-        }
+    private fun showSettingsAction(view: View, message: Int) {
+        Snackbar.make(view, message, Snackbar.LENGTH_LONG)
+            .setAction(R.string.settings_title) {
+                AppNavigation.openAppDetails(activity) { error ->
+                    Snackbar.make(view, error, Snackbar.LENGTH_LONG).show()
+                }
+            }
+            .show()
     }
 }

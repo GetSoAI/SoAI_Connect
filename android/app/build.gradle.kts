@@ -120,18 +120,19 @@ dependencies {
 
     implementation("com.google.android.material:material:1.14.0")
 
-    implementation("androidx.core:core:1.19.1")
+    implementation("androidx.core:core:1.20.0")
     implementation("androidx.appcompat:appcompat:1.8.0")
     implementation("androidx.constraintlayout:constraintlayout:2.2.2")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.11.1")
+    implementation("androidx.webkit:webkit:1.18.0")
 
     implementation("androidx.camera:camera-camera2:1.7.0")
     implementation("androidx.camera:camera-lifecycle:1.7.0")
     implementation("androidx.camera:camera-view:1.7.0")
-    implementation("com.google.zxing:core:3.5.4")
+    implementation("com.google.zxing:core:3.6.0")
 
     testImplementation("junit:junit:4.13.2")
-    testImplementation("org.json:json:20260814")
+    testImplementation("org.json:json:20261213")
 }
 
 tasks.matching { task -> task.name == "packageRelease" || task.name == "packageReleaseBundle" }

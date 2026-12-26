@@ -3,6 +3,14 @@
 package com.soai.android.network
 
 import org.json.JSONObject
+import okhttp3.HttpUrl.Companion.toHttpUrl
+
+internal data class ServerConnection(val url: String, val instanceId: String, val fingerprint: String?) {
+    val endpoint = url.toHttpUrl()
+
+    fun matches(payload: RuntimeEndpointPayload): Boolean =
+        payload.instanceId == instanceId && payload.matches(endpoint.scheme, endpoint.port)
+}
 
 internal data class RuntimeEndpointPayload(
     val instanceId: String,
@@ -12,13 +20,15 @@ internal data class RuntimeEndpointPayload(
     val port: Int,
     val preferredPort: Int,
     val fallbackActive: Boolean
-)
+) {
+    fun matches(expectedScheme: String, expectedPort: Int): Boolean = scheme == expectedScheme && port == expectedPort
+}
 
 internal object DiscoveryPayloadParser {
     fun parse(body: String?): RuntimeEndpointPayload? {
         if (body.isNullOrBlank()) return null
         val json = try {
-            JSONObject(body)
+            parseJsonObject(body)
         } catch (_: Exception) {
             return null
         }
@@ -53,11 +63,7 @@ internal object DiscoveryPayloadParser {
     }
 
     private fun readPort(json: JSONObject, name: String): Int? {
-        val value = json.opt(name)
-        if (value !is Number) return null
-        val port = value.toInt()
-        if (value.toDouble() != port.toDouble()) return null
-        return port.takeIf { it in 1..65535 }
+        return (json.opt(name) as? Int)?.takeIf { it in 1..65535 }
     }
 }
 

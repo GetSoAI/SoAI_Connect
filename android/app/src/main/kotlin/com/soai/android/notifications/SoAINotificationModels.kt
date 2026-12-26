@@ -31,16 +31,16 @@ data class SoAINotificationRecord(
     val link: SoAINotificationLink?
 )
 
+internal val notificationOrder = compareBy<SoAINotificationRecord>({ it.createdAtMs }, { it.id })
+
 data class SoAINotificationDisplay(
     val id: String,
     val title: String,
     val message: String,
-    val type: SoAINotificationType,
-    val route: String?,
-    val externalUrl: String?
+    val type: SoAINotificationType
 )
 
 internal fun JSONObject.optionalString(name: String): String? {
     if (!has(name) || isNull(name)) return null
-    return optString(name).trim().ifBlank { null }
+    return (opt(name) as? String)?.trim()?.ifBlank { null }
 }

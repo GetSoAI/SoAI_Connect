@@ -19,9 +19,7 @@ class LicensesActivity : AppCompatActivity() {
         setContentView(binding.root)
         ContentWindowInsets.applyBottom(binding.contentContainer)
 
-        setSupportActionBar(binding.toolbar)
-        supportActionBar?.setDisplayHomeAsUpEnabled(true)
-        binding.toolbar.setNavigationOnClickListener { finish() }
+        AppNavigation.bindUpNavigation(this, binding.toolbar)
 
         binding.noticesText.text = readNotices()
             ?: getString(R.string.licenses_unavailable)

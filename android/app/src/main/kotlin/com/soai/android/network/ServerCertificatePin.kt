@@ -70,13 +70,13 @@ class PinnedFingerprintTrustManager(pinnedFingerprint: String) : X509TrustManage
     override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {
         val leaf = chain.firstOrNull()
             ?: throw SSLPeerUnverifiedException("Missing server certificate")
-        if (ServerCertificatePin.matchesFingerprint(ServerCertificatePin.sha256Hex(leaf), normalizedPin)) {
+        if (matchesFingerprint(leaf)) {
             return
         }
         throw CertificateException("Server certificate does not match the approved fingerprint")
     }
 
     fun matchesFingerprint(certificate: X509Certificate): Boolean {
-        return ServerCertificatePin.matchesFingerprint(ServerCertificatePin.sha256Hex(certificate), normalizedPin)
+        return ServerCertificatePin.matches(certificate, normalizedPin)
     }
 }

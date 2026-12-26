@@ -4,8 +4,10 @@ package com.soai.android.ui
 
 import android.content.Context
 import android.transition.TransitionManager
-import android.view.View
+import androidx.annotation.ColorRes
+import androidx.annotation.StringRes
 import androidx.core.content.ContextCompat
+import androidx.core.view.isVisible
 import com.google.android.material.transition.platform.MaterialFadeThrough
 import com.soai.android.R
 import com.soai.android.databinding.ActivityConnectionBinding
@@ -18,72 +20,44 @@ internal class ConnectionScreenRenderer(
     private var renderedState: ConnectionState? = null
 
     fun render(state: ConnectionState, discoveryResult: DiscoveryResult?, qrScannerAvailable: Boolean) {
-        if (renderedState != state) {
+        val hasText = !binding.serverUrlInput.text.isNullOrBlank()
+        if (renderedState != state || hasText == binding.infoContainer.isVisible) {
             TransitionManager.endTransitions(binding.root)
             TransitionManager.beginDelayedTransition(binding.root, MaterialFadeThrough())
             renderedState = state
         }
-        val hasText = !binding.serverUrlInput.text.isNullOrBlank()
-        if (state != ConnectionState.CHECKING) binding.actionButton.contentDescription = null
-        binding.infoContainer.visibility = if (hasText) View.GONE else View.VISIBLE
-        binding.serverUrlLayout.isEndIconVisible = state != ConnectionState.CHECKING && qrScannerAvailable
-
+        val checking = state == ConnectionState.CHECKING
+        binding.infoContainer.isVisible = !hasText
+        binding.serverUrlLayout.isEndIconVisible = !checking && qrScannerAvailable
+        binding.serverUrlInput.isEnabled = !checking
+        binding.progressBar.isVisible = checking
+        val button = binding.actionButton
+        button.contentDescription = if (checking) context.getString(R.string.checking) else null
+        button.isVisible = state != ConnectionState.IDLE
+        if (state != ConnectionState.IDLE) {
+            button.isEnabled = !checking
+            button.text = state.label?.let(context::getString)
+            state.tint?.let { color -> button.backgroundTintList = ContextCompat.getColorStateList(context, color) }
+        }
         when (state) {
-            ConnectionState.IDLE -> {
-                binding.actionButton.visibility = View.GONE
-                binding.progressBar.visibility = View.GONE
-                binding.statusText.visibility = View.GONE
-                binding.serverUrlInput.isEnabled = true
-            }
-            ConnectionState.READY -> {
-                binding.actionButton.visibility = View.VISIBLE
-                binding.actionButton.isEnabled = true
-                binding.actionButton.text = context.getString(R.string.check_button)
-                binding.actionButton.backgroundTintList = ContextCompat.getColorStateList(context, R.color.blue_500)
-                binding.progressBar.visibility = View.GONE
-                binding.statusText.visibility = View.GONE
-                binding.serverUrlInput.isEnabled = true
-            }
-            ConnectionState.CHECKING -> {
-                binding.actionButton.visibility = View.VISIBLE
-                binding.actionButton.isEnabled = false
-                binding.actionButton.text = null
-                binding.actionButton.contentDescription = context.getString(R.string.checking)
-                binding.progressBar.visibility = View.VISIBLE
-                binding.statusText.visibility = View.GONE
-                binding.serverUrlInput.isEnabled = false
-            }
-            ConnectionState.VERIFIED -> {
-                binding.actionButton.visibility = View.VISIBLE
-                binding.actionButton.isEnabled = true
-                binding.actionButton.contentDescription = null
-                binding.actionButton.text = context.getString(R.string.connect_button)
-                binding.actionButton.backgroundTintList = ContextCompat.getColorStateList(context, R.color.green_500)
-                binding.progressBar.visibility = View.GONE
-                binding.serverUrlInput.isEnabled = true
-                discoveryResult?.let { result ->
-                    val status = DiscoveryResultPresentation.describeVerified(context, result)
-                    binding.statusText.visibility = View.VISIBLE
-                    binding.statusText.text = status.text
-                    binding.statusText.setTextColor(ContextCompat.getColor(context, status.colorRes))
-                }
-            }
-            ConnectionState.ERROR -> {
-                binding.actionButton.visibility = View.VISIBLE
-                binding.actionButton.isEnabled = true
-                binding.actionButton.text = context.getString(R.string.retry_button)
-                binding.actionButton.backgroundTintList = ContextCompat.getColorStateList(context, R.color.blue_500)
-                binding.progressBar.visibility = View.GONE
-                binding.serverUrlInput.isEnabled = true
+            ConnectionState.IDLE, ConnectionState.READY, ConnectionState.CHECKING -> binding.statusText.isVisible = false
+            ConnectionState.ERROR -> Unit
+            ConnectionState.VERIFIED -> discoveryResult?.let { result ->
+                val status = DiscoveryResultPresentation.describeVerified(context, result)
+                binding.statusText.isVisible = true
+                binding.statusText.text = status.text
+                binding.statusText.setTextColor(ContextCompat.getColor(context, status.colorRes))
             }
         }
     }
 }
 
-internal enum class ConnectionState {
-    IDLE,
-    READY,
-    CHECKING,
-    VERIFIED,
-    ERROR
+internal enum class ConnectionState(@param:StringRes val label: Int?, @param:ColorRes val tint: Int?) {
+    IDLE(null, null),
+    READY(R.string.check_button, R.color.blue_500),
+    CHECKING(null, null),
+    VERIFIED(R.string.connect_button, R.color.green_500),
+    ERROR(R.string.retry_button, R.color.blue_500);
+
+    val canCheck: Boolean get() = this == READY || this == ERROR
 }

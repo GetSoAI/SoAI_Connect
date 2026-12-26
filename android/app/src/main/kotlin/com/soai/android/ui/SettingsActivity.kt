@@ -5,19 +5,16 @@ package com.soai.android.ui
 import android.Manifest
 import android.os.Build
 import android.os.Bundle
-import android.view.View
-import android.webkit.CookieManager
+import android.transition.TransitionManager
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
-import androidx.core.content.ContextCompat
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import androidx.core.view.isVisible
 import com.google.android.material.snackbar.Snackbar
 import com.soai.android.R
 import com.soai.android.data.AppPreferences
 import com.soai.android.databinding.ActivitySettingsBinding
 import com.soai.android.network.CertificateUtils
-import com.soai.android.network.ServerCertificatePin
-import com.soai.android.network.ServerOrigin
+import com.soai.android.network.SavedCertificate
 import com.soai.android.notifications.SoAINotificationPresenter
 import com.soai.android.notifications.SoAINotificationServiceController
 import com.soai.android.web.WebViewDataCleaner
@@ -31,6 +28,8 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var wakeOnLanSettings: WakeOnLanSettings
     private lateinit var sessionController: SettingsSessionController
     private val dialogs = LifecycleDialogRegistry(this)
+    private var certificateReset = false
+    private var leavingSession = false
 
     private lateinit var notificationSettings: NotificationSettingsController
 
@@ -43,6 +42,7 @@ class SettingsActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         localNetworkPermission.restoreState(savedInstanceState)
+        if (savedInstanceState?.getBoolean(CERTIFICATE_RESET) == true) reportCertificateReset()
 
         binding = ActivitySettingsBinding.inflate(layoutInflater)
         setContentView(binding.root)
@@ -51,7 +51,7 @@ class SettingsActivity : AppCompatActivity() {
         prefs = AppPreferences.getInstance(this)
 
         setSupportActionBar(binding.toolbar)
-        binding.toolbar.setNavigationOnClickListener { finish() }
+        binding.toolbar.setNavigationOnClickListener { if (!sessionController.busy) finish() }
 
         notificationSettings = NotificationSettingsController(
             this, binding, prefs, dialogs, ::showMessage,
@@ -68,10 +68,13 @@ class SettingsActivity : AppCompatActivity() {
         sessionController = SettingsSessionController(this, binding, prefs, dialogs, localNetworkPermission, ::showMessage)
         sessionController.initialize()
         updateTrustedCertificateUI()
+        if (savedInstanceState?.getBoolean(LEAVING_SESSION) == true) returnAfterCleanup()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         localNetworkPermission.saveState(outState)
+        outState.putBoolean(CERTIFICATE_RESET, certificateReset)
+        outState.putBoolean(LEAVING_SESSION, leavingSession)
         super.onSaveInstanceState(outState)
     }
 
@@ -84,21 +87,40 @@ class SettingsActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        WebViewDataCleaner.runWhenSessionDataReady {
+            if (isDestroyed || isFinishing) return@runWhenSessionDataReady
+            refreshSessionSettings()
+        }
+    }
+
+    private fun refreshSessionSettings() {
+        binding.incognitoSwitch.isChecked = prefs.incognitoMode
+        binding.incognitoSwitch.isEnabled = !sessionController.busy
         updateActionVisibility()
         updateTrustedCertificateUI()
-        notificationSettings.refresh()
+        notificationSettings.bind()
     }
 
     private fun setupSwitches() {
+        binding.incognitoSwitch.isSaveEnabled = false
+        binding.androidNotificationsSwitch.isSaveEnabled = false
         binding.incognitoSwitch.isChecked = prefs.incognitoMode
+        binding.incognitoSwitch.isEnabled = !WebViewDataCleaner.sessionCleanupInProgress
         binding.incognitoSwitch.setOnCheckedChangeListener { _, isChecked ->
-            prefs.incognitoMode = isChecked
-            notificationSettings.bind()
-            if (isChecked) {
-                WebViewDataCleaner.clearSessionData()
-                SoAINotificationServiceController.stop(this)
-            } else {
-                SoAINotificationServiceController.sync(this)
+            if (isChecked == prefs.incognitoMode) return@setOnCheckedChangeListener
+            if (sessionController.busy) {
+                binding.incognitoSwitch.isChecked = prefs.incognitoMode
+                return@setOnCheckedChangeListener
+            }
+            binding.incognitoSwitch.isEnabled = false
+            binding.androidNotificationsSwitch.isEnabled = false
+            if (isChecked) prefs.incognitoMode = true
+            SoAINotificationServiceController.stop(this)
+            SoAINotificationPresenter.cancelDisplayed(this)
+            WebViewDataCleaner.clearSessionData {
+                if (!isChecked) prefs.incognitoMode = false
+                if (!isDestroyed && !isFinishing) refreshSessionSettings()
+                else SoAINotificationServiceController.sync(applicationContext)
             }
         }
 
@@ -107,102 +129,88 @@ class SettingsActivity : AppCompatActivity() {
 
     private fun setupButtons() {
         binding.resetTrustedCertButton.setOnClickListener {
-            dialogs.show(MaterialAlertDialogBuilder(this)
-                .setTitle(R.string.reset_trusted_certificate)
-                .setMessage(R.string.reset_trusted_certificate_confirm)
-                .setPositiveButton(R.string.reset) { _, _ ->
-                    prefs.clearTrustedServerCertificate()
-                    sessionController.onTrustedCertificateReset()
-                    SoAINotificationServiceController.restart(this)
-                    setResult(RESULT_TRUSTED_CERTIFICATE_RESET)
-                    updateTrustedCertificateUI()
-                    updateActionVisibility()
-                    showMessage(getString(R.string.trusted_certificate_cleared))
-                }
-                .setNegativeButton(R.string.cancel, null))
+            dialogs.confirm(R.string.reset_trusted_certificate, R.string.reset_trusted_certificate_confirm, R.string.reset) {
+                if (sessionController.busy) return@confirm
+                prefs.clearTrustedServerCertificate()
+                WebViewDataCleaner.clearCertificateDecisions()
+                SoAINotificationServiceController.restart(this)
+                reportCertificateReset()
+                updateTrustedCertificateUI()
+                updateActionVisibility()
+                showMessage(getString(R.string.trusted_certificate_cleared))
+            }
         }
 
         binding.clearCacheButton.setOnClickListener {
-            dialogs.show(MaterialAlertDialogBuilder(this)
-                .setTitle(R.string.clear_cache)
-                .setMessage(R.string.clear_cache_confirm)
-                .setPositiveButton(R.string.clear) { _, _ ->
-                    WebViewDataCleaner.clearCache()
-                    prefs.webCachePopulated = false
-                    updateActionVisibility()
-                    showMessage(getString(R.string.cache_cleared))
-                }
-                .setNegativeButton(R.string.cancel, null))
+            dialogs.confirm(R.string.clear_cache, R.string.clear_cache_confirm, R.string.clear) {
+                WebViewDataCleaner.clearCache()
+                updateActionVisibility()
+                showMessage(getString(R.string.cache_cleared))
+            }
         }
 
         binding.changeServerButton.setOnClickListener {
-            dialogs.show(MaterialAlertDialogBuilder(this)
-                .setTitle(R.string.change_server)
-                .setMessage(R.string.change_server_confirm)
-                .setPositiveButton(R.string.change) { _, _ ->
-                    performChangeServer()
-                }
-                .setNegativeButton(R.string.cancel, null))
+            dialogs.confirm(R.string.change_server, R.string.change_server_confirm, R.string.change, ::performChangeServer)
         }
     }
 
+    private fun reportCertificateReset() {
+        certificateReset = true
+        setResult(RESULT_TRUSTED_CERTIFICATE_RESET)
+    }
+
     private fun performChangeServer() {
-        SoAINotificationPresenter.cancelKnown(this, prefs.notificationSeenIds)
+        if (sessionController.busy) return
+        SoAINotificationPresenter.cancelDisplayed(this)
         SoAINotificationServiceController.stop(this)
-        WebViewDataCleaner.clearSessionData {
-            prefs.clearServerState()
-            if (!isDestroyed) AppNavigation.openConnectionAndClearTask(this)
+        WebViewDataCleaner.clearSessionData { prefs.clearServerState() }
+        returnAfterCleanup()
+    }
+
+    internal fun returnAfterCleanup() {
+        if (leavingSession) return
+        leavingSession = true
+        WebViewDataCleaner.runWhenSessionDataReady {
+            if (isDestroyed || isFinishing) return@runWhenSessionDataReady
+            if (prefs.hasConnectedServer()) AppNavigation.openMainAndClearTask(this)
+            else AppNavigation.openConnectionAndClearTask(this)
         }
     }
 
     private fun updateActionVisibility() {
-        val serverUrl = prefs.serverUrl
+        val serverUrl = prefs.connection()?.url
         val hasServer = prefs.hasConnectedServer()
-        val cookieHeader = serverUrl?.let { url -> CookieManager.getInstance().getCookie(url) }
-        val hasTrustedCertificate = hasApplicableTrustedCertificate()
+        val authenticated = serverUrl != null && SoAISessionCookies.current(serverUrl)?.authentication != null
+        val hasTrustedCertificate = prefs.savedCertificate() != SavedCertificate.Absent
         val availability = SettingsActionAvailability.resolve(
             hasServer = hasServer,
-            hasAuthentication = hasServer && serverUrl != null && SoAISessionCookies.hasAuthentication(serverUrl, cookieHeader),
+            hasAuthentication = hasServer && authenticated,
             hasCache = prefs.webCachePopulated,
             hasTrustedCertificate = hasTrustedCertificate
         )
-        binding.logoutButton.visibility = visibleIf(availability.logout)
-        binding.clearCacheButton.visibility = visibleIf(availability.clearCache)
-        binding.changeServerButton.visibility = visibleIf(availability.changeServer)
-        binding.settingsDataDivider.visibility = visibleIf(availability.dataSection)
-        binding.settingsDataTitle.visibility = visibleIf(availability.dataSection)
-        binding.settingsSecurityTitle.visibility = visibleIf(hasServer)
-        binding.trustedCertStatusText.visibility = visibleIf(hasServer)
-        binding.resetTrustedCertButton.visibility = visibleIf(availability.resetCertificate)
-        binding.androidNotificationsSwitch.visibility = visibleIf(hasServer)
-        binding.androidNotificationsDescription.visibility = visibleIf(hasServer)
-    }
-
-    private fun visibleIf(visible: Boolean): Int {
-        return if (visible) View.VISIBLE else View.GONE
+        if (binding.root.isLaidOut) TransitionManager.beginDelayedTransition(binding.contentContainer)
+        binding.logoutButton.isVisible = availability.logout
+        binding.clearCacheButton.isVisible = availability.clearCache
+        binding.changeServerButton.isVisible = availability.changeServer
+        binding.settingsDataDivider.isVisible = availability.dataSection
+        binding.settingsDataTitle.isVisible = availability.dataSection
+        binding.settingsSecurityTitle.isVisible = hasServer
+        binding.trustedCertStatusText.isVisible = hasServer
+        binding.resetTrustedCertButton.isVisible = availability.resetCertificate
+        binding.androidNotificationsSwitch.isVisible = hasServer
+        binding.androidNotificationsDescription.isVisible = hasServer
     }
 
     private fun updateTrustedCertificateUI() {
-        val origin = prefs.trustedServerOrigin
-        val fingerprint = prefs.trustedServerCertSha256
-        if (!hasApplicableTrustedCertificate() || origin == null || fingerprint == null) {
-            binding.trustedCertStatusText.text = getString(R.string.no_trusted_certificate)
-            return
+        binding.trustedCertStatusText.text = when (val certificate = prefs.savedCertificate()) {
+            SavedCertificate.Invalid -> getString(R.string.ssl_error_saved_certificate)
+            SavedCertificate.Absent -> getString(R.string.no_trusted_certificate)
+            is SavedCertificate.Binding -> getString(
+                R.string.trusted_certificate_installed,
+                certificate.origin,
+                CertificateUtils.formatHexFingerprint(certificate.fingerprint)
+            )
         }
-        binding.trustedCertStatusText.text = getString(
-            R.string.trusted_certificate_installed,
-            origin,
-            CertificateUtils.formatHexFingerprint(fingerprint)
-        )
-    }
-
-    private fun hasApplicableTrustedCertificate(): Boolean {
-        return ServerCertificatePin.isApplicable(
-            prefs.serverUrl?.let(ServerOrigin::normalize),
-            prefs.serverInstanceId,
-            prefs.trustedServerOrigin,
-            prefs.trustedServerInstanceId
-        ) && ServerCertificatePin.isValidFingerprint(prefs.trustedServerCertSha256)
     }
 
     private fun showMessage(message: String) {
@@ -211,6 +219,8 @@ class SettingsActivity : AppCompatActivity() {
 
     companion object {
         const val RESULT_TRUSTED_CERTIFICATE_RESET = RESULT_FIRST_USER
+        private const val LEAVING_SESSION = "leaving_session"
+        private const val CERTIFICATE_RESET = "trusted_certificate_reset"
     }
 }
 

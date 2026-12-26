@@ -3,15 +3,9 @@
 
 package com.soai.android.ui
 
-import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Intent
-import android.content.pm.PackageManager
-import android.os.Build
 import android.provider.Settings
-import android.webkit.CookieManager
-import androidx.core.content.ContextCompat
-import androidx.core.net.toUri
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.soai.android.R
 import com.soai.android.data.AppPreferences
@@ -34,7 +28,7 @@ internal class NotificationSettingsController(
         binding.androidNotificationsSwitch.isEnabled = !prefs.incognitoMode
         binding.androidNotificationsSwitch.isChecked = prefs.androidNotificationsEnabled && !prefs.incognitoMode
         binding.androidNotificationsSwitch.setOnCheckedChangeListener { _, enabled ->
-            if (enabled && !permissionGranted()) requestPermission()
+            if (enabled && !SoAINotificationPresenter.runtimePermissionGranted(activity)) requestPermission()
             else setEnabled(enabled)
         }
         refresh()
@@ -49,18 +43,10 @@ internal class NotificationSettingsController(
     }
 
     fun refresh() {
-        val blockedChannel = when {
-            !SoAINotificationChannels.channelAllowed(activity, SoAINotificationChannels.USER_CHANNEL_ID) ->
-                SoAINotificationChannels.USER_CHANNEL_ID
-            !SoAINotificationChannels.channelAllowed(activity, SoAINotificationChannels.CONNECTION_CHANNEL_ID) ->
-                SoAINotificationChannels.CONNECTION_CHANNEL_ID
-            else -> null
-        }
-        val androidBlocked = !permissionGranted() || !SoAINotificationChannels.notificationsAllowed(activity)
-        val serverUrl = prefs.serverUrl
-        val authenticated = serverUrl != null && SoAISessionCookies.hasAuthentication(
-            serverUrl, CookieManager.getInstance().getCookie(serverUrl)
-        )
+        val blockedChannel = SoAINotificationChannels.blockedChannel(activity)
+        val androidBlocked = !SoAINotificationPresenter.notificationsPermissionGranted(activity)
+        val serverUrl = prefs.connection()?.url
+        val authenticated = serverUrl != null && SoAISessionCookies.current(serverUrl)?.authentication != null
         binding.androidNotificationsDescription.text = when {
             prefs.incognitoMode -> activity.getString(R.string.incognito_mode)
             androidBlocked -> activity.getString(R.string.notifications_blocked_settings)
@@ -71,6 +57,7 @@ internal class NotificationSettingsController(
                 activity.getString(channelTitle) + "\n" + activity.getString(R.string.notifications_blocked_settings)
             }
             prefs.androidNotificationsEnabled && !authenticated -> activity.getString(R.string.notifications_sign_in_required)
+            prefs.androidNotificationsEnabled && prefs.notificationSeenIds == null -> activity.getString(R.string.notifications_catch_up_failed)
             else -> activity.getString(R.string.android_notifications_description)
         }
         binding.androidNotificationsDescription.setOnClickListener {
@@ -90,7 +77,7 @@ internal class NotificationSettingsController(
             return
         }
         if (prefs.androidNotificationsEnabled != enabled) {
-            if (!enabled) SoAINotificationPresenter.cancelKnown(activity, prefs.notificationSeenIds)
+            if (!enabled) SoAINotificationPresenter.cancelDisplayed(activity)
             prefs.clearNativeNotificationState()
             prefs.androidNotificationsEnabled = enabled
         }
@@ -105,23 +92,13 @@ internal class NotificationSettingsController(
             .setNegativeButton(R.string.ok, null))
     }
 
-    private fun permissionGranted(): Boolean = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
-        ContextCompat.checkSelfPermission(activity, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-
     private fun openSettings(intent: Intent) {
         try {
             activity.startActivity(intent)
         } catch (_: SecurityException) {
             showMessage(activity.getString(R.string.permission_denied))
         } catch (_: ActivityNotFoundException) {
-            try {
-                activity.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                    "package:${activity.packageName}".toUri()))
-            } catch (_: SecurityException) {
-                showMessage(activity.getString(R.string.permission_denied))
-            } catch (_: ActivityNotFoundException) {
-                showMessage(activity.getString(R.string.error_opening_link))
-            }
+            AppNavigation.openAppDetails(activity) { error -> showMessage(activity.getString(error)) }
         }
     }
 }

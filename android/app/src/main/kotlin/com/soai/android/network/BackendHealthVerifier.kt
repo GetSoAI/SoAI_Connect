@@ -3,105 +3,93 @@
 
 package com.soai.android.network
 
+import java.io.IOException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
-import org.json.JSONObject
 
+internal const val MAX_HEALTH_BODY_BYTES = 64L * 1024L
 internal const val SOAI_PRODUCT_MARKER = "soai"
 
-internal data class HealthCheck(
-    val endpoint: RuntimeEndpointPayload?,
-    val tlsStatus: TlsStatus,
-    val rejectedNonSoAI: Boolean,
-    val transientSoAIFailure: Boolean
-)
+internal sealed interface DiscoveryProbe<out Value> {
+    data class Available<Value>(val value: Value) : DiscoveryProbe<Value>
+    sealed interface Failure : DiscoveryProbe<Nothing>
+    data object Rejected : Failure
+    data object TemporarilyUnavailable : Failure
+    data object Unreachable : Failure
+}
+
+internal data class HealthCheck(val endpoint: RuntimeEndpointPayload, val tlsStatus: TlsStatus)
 
 internal class BackendHealthVerifier(
     private val httpClient: OkHttpClient,
-    private val tlsReaderClient: OkHttpClient
+    private val tlsReaderClient: OkHttpClient,
+    private val timeoutMillis: Long = 6_000L
 ) {
-
-    suspend fun verifyHealth(url: String, scheme: String): HealthCheck {
-        val request = Request.Builder()
-            .url(url)
-            .header("Accept", "application/json")
-            .get()
-            .build()
-
+    private suspend fun <Value> probe(
+        request: Request,
+        inspectFailure: (Exception) -> Boolean,
+        consume: (Response, TlsStatus) -> Value
+    ): Value? {
+        suspend fun read(client: OkHttpClient, status: TlsStatus) = withTimeoutOrNull(timeoutMillis) {
+            executeHttpCall(client, request) { response -> consume(response, status) }
+        }
         return try {
-            val verifiedTlsStatus = if (scheme == "https") TlsStatus.TRUSTED else TlsStatus.NONE
-            executeHttpCall(httpClient, request) { response -> buildHealthCheck(response, verifiedTlsStatus) }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            if (scheme == "https" && isTlsVerificationFailure(e)) {
-                return verifyHealthIgnoringCertificate(request)
+            read(httpClient, if (request.isHttps) TlsStatus.TRUSTED else TlsStatus.NONE)
+        } catch (failure: CancellationException) {
+            throw failure
+        } catch (failure: Exception) {
+            if (!request.isHttps || !inspectFailure(failure)) throw failure
+            read(tlsReaderClient, TlsStatus.UNTRUSTED)
+        }
+    }
+
+    suspend fun readDiscovery(request: Request): RuntimeEndpointPayload? {
+        val body = try {
+            probe(request, { it is IOException && isTlsVerificationFailure(it) }) { response, _ ->
+                if (response.code != 200) null else readBoundedBody(response, MAX_DISCOVERY_BODY_BYTES)
             }
-            unresolvedHealthCheck()
+        } catch (_: IOException) {
+            null
         }
+        return DiscoveryPayloadParser.parse(body)
     }
 
-    private suspend fun verifyHealthIgnoringCertificate(request: Request): HealthCheck {
+    suspend fun verifyHealth(serverUrl: String): DiscoveryProbe<HealthCheck> {
+        val request = healthRequest(serverUrl)
         return try {
-            executeHttpCall(tlsReaderClient, request) { response -> buildHealthCheck(response, TlsStatus.UNTRUSTED) }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            unresolvedHealthCheck()
+            probe(request, ::isTlsVerificationFailure, ::buildHealthCheck) ?: DiscoveryProbe.Unreachable
+        } catch (failure: CancellationException) {
+            throw failure
+        } catch (_: Exception) {
+            DiscoveryProbe.Unreachable
         }
     }
 
-    private fun buildHealthCheck(response: Response, tlsStatus: TlsStatus): HealthCheck {
-        if (!response.isSuccessful) {
-            val transientSoAIFailure = response.code == 503 && isTypedTransientSoAIResponse(
-                readBoundedBody(response, MAX_HEALTH_BODY_BYTES)
-            )
-            return HealthCheck(
-                endpoint = null,
-                tlsStatus = TlsStatus.NONE,
-                rejectedNonSoAI = !transientSoAIFailure,
-                transientSoAIFailure = transientSoAIFailure
-            )
+    private fun buildHealthCheck(response: Response, tlsStatus: TlsStatus): DiscoveryProbe<HealthCheck> {
+        if (response.code == 503 && isTypedTransientSoAIResponse(readBoundedBody(response, MAX_HEALTH_BODY_BYTES))) {
+            return DiscoveryProbe.TemporarilyUnavailable
         }
-        val endpoint = DiscoveryPayloadParser.parse(
-            readBoundedBody(response, MAX_HEALTH_BODY_BYTES)
-        ) ?: return HealthCheck(
-            endpoint = null,
-            tlsStatus = TlsStatus.NONE,
-            rejectedNonSoAI = true,
-            transientSoAIFailure = false
-        )
-        return HealthCheck(
-            endpoint = endpoint,
-            tlsStatus = tlsStatus,
-            rejectedNonSoAI = false,
-            transientSoAIFailure = false
-        )
-    }
-
-    private fun unresolvedHealthCheck(): HealthCheck {
-        return HealthCheck(
-            endpoint = null,
-            tlsStatus = TlsStatus.NONE,
-            rejectedNonSoAI = false,
-            transientSoAIFailure = false
-        )
+        if (response.code != 200) return DiscoveryProbe.Rejected
+        val endpoint = DiscoveryPayloadParser.parse(readBoundedBody(response, MAX_HEALTH_BODY_BYTES))
+            ?: return DiscoveryProbe.Rejected
+        return DiscoveryProbe.Available(HealthCheck(endpoint, tlsStatus))
     }
 
     private fun isTypedTransientSoAIResponse(body: String?): Boolean {
         if (body.isNullOrBlank()) return false
         val errorCode = try {
-            JSONObject(body).optJSONObject("error")?.opt("code") as? String
+            parseJsonObject(body).optJSONObject("error")?.opt("code") as? String
         } catch (_: Exception) {
             null
         }
         return errorCode in TRANSIENT_SOAI_ERROR_CODES
     }
 
-    companion object {
-        private const val MAX_HEALTH_BODY_BYTES = 64L * 1024L
-        private val TRANSIENT_SOAI_ERROR_CODES = setOf("server_not_ready", "server_shutting_down")
+    private companion object {
+        const val MAX_DISCOVERY_BODY_BYTES = 64L * 1024L
+        val TRANSIENT_SOAI_ERROR_CODES = setOf("server_not_ready", "server_shutting_down")
     }
 }

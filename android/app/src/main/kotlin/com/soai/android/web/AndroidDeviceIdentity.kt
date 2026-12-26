@@ -7,6 +7,9 @@ import java.net.URI
 import java.nio.charset.StandardCharsets
 import java.util.Base64
 import java.util.UUID
+import kotlin.coroutines.resume
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 
 data class AndroidDeviceIdentity(
@@ -25,7 +28,7 @@ data class AndroidDeviceIdentity(
         fun normalizeLabel(value: String): String {
             val trimmed = value.trim()
             if (trimmed.codePointCount(0, trimmed.length) <= MAX_LABEL_LENGTH) return trimmed
-            return trimmed.substring(0, trimmed.offsetByCodePoints(0, MAX_LABEL_LENGTH))
+            return trimmed.substring(0, trimmed.offsetByCodePoints(0, MAX_LABEL_LENGTH)).trimEnd()
         }
     }
 }
@@ -47,12 +50,12 @@ object AndroidDeviceIdentityCookie {
         return "$COOKIE_NAME=$encoded; Path=$LOGIN_PATH; HttpOnly; SameSite=Strict$secure"
     }
 
-    fun install(
-        cookieManager: CookieManager,
-        serverUrl: String,
-        identity: AndroidDeviceIdentity,
-        onComplete: (Boolean) -> Unit
-    ) {
-        cookieManager.setCookie(serverUrl, build(serverUrl, identity), onComplete)
-    }
+    suspend fun install(cookieManager: CookieManager, serverUrl: String, identity: AndroidDeviceIdentity): Boolean =
+        withTimeoutOrNull(10_000L) {
+            suspendCancellableCoroutine { continuation ->
+                cookieManager.setCookie(serverUrl, build(serverUrl, identity)) { installed ->
+                    if (continuation.isActive) continuation.resume(installed)
+                }
+            }
+        } == true
 }

@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: MIT
 
-package com.soai.android.notifications
+package com.soai.android.network
 
 import kotlin.random.Random
+import kotlinx.coroutines.channels.ReceiveChannel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 
 internal object ReconnectBackoff {
     const val INITIAL_MILLIS = 1_000L
@@ -12,6 +15,12 @@ internal object ReconnectBackoff {
     fun next(currentMillis: Long, connectionLifetimeMillis: Long): Long {
         if (connectionLifetimeMillis >= STABLE_CONNECTION_MILLIS) return INITIAL_MILLIS
         return (currentMillis * 2).coerceAtMost(MAX_MILLIS)
+    }
+
+    suspend fun awaitReconnect(ceilingMillis: Long, retryAfterMillis: Long?, networkChanges: ReceiveChannel<Unit>) {
+        val wait = jittered(ceilingMillis)
+        if (retryAfterMillis != null && retryAfterMillis > 0) delay(maxOf(retryAfterMillis, wait))
+        else withTimeoutOrNull(wait) { networkChanges.receive() }
     }
 
     fun jittered(ceilingMillis: Long, random: Random = Random.Default): Long {

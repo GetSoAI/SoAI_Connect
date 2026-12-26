@@ -2,7 +2,6 @@
 
 package com.soai.android.ui
 
-import android.content.Intent
 import android.os.Bundle
 import android.view.Menu
 import android.view.MenuItem
@@ -16,6 +15,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.google.android.material.snackbar.Snackbar
+import com.google.android.material.transition.platform.MaterialFadeThrough
 import com.google.android.material.color.MaterialColors
 import com.soai.android.R
 import com.soai.android.data.AppPreferences
@@ -27,9 +27,6 @@ import com.soai.android.network.LocalNetworkAccess
 import com.soai.android.network.ConnectPairingPayload
 import com.soai.android.network.ConnectPairingPayloadParser
 import com.soai.android.network.PairingScan
-import com.soai.android.network.ServerCertificatePin
-import com.soai.android.network.ServerOrigin
-import com.soai.android.web.ExternalNavigation
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -55,7 +52,6 @@ class ConnectionActivity : AppCompatActivity() {
             navigateToMain()
             return
         }
-        prefs.clearServerState()
 
         binding = ActivityConnectionBinding.inflate(layoutInflater)
         setContentView(binding.root)
@@ -74,12 +70,12 @@ class ConnectionActivity : AppCompatActivity() {
         qrScanLauncher.bind(binding.serverUrlLayout)
         binding.serverUrlInput.setOnEditorActionListener { _, actionId, _ ->
             if (actionId != EditorInfo.IME_ACTION_DONE) return@setOnEditorActionListener false
-            if (connectionSetup.setup.value.state in setOf(ConnectionState.READY, ConnectionState.ERROR)) {
+            if (connectionSetup.setup.value.state.canCheck) {
                 checkAddress()
             }
             true
         }
-        setupWebsiteLink()
+        AppNavigation.bindWebsite(this, binding.websiteLink) { showError(getString(R.string.error_opening_link)) }
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 connectionSetup.setup.collect { setup ->
@@ -93,22 +89,11 @@ class ConnectionActivity : AppCompatActivity() {
                             error.reason in setOf(DiscoveryFailureReason.NOT_FOUND,
                                 DiscoveryFailureReason.NOT_REACHABLE)
                         ) {
-                            Snackbar.make(binding.root, R.string.local_network_access_optional, Snackbar.LENGTH_LONG)
-                                .setAction(R.string.settings_title) { localNetworkPermission.openSettings(binding.root) }
-                                .show()
+                            localNetworkPermission.offerSettings(binding.root)
                         }
                     }
                     if (setup.autoConnect && connectionSetup.setup.value === setup) connect()
                 }
-            }
-        }
-    }
-
-    private fun setupWebsiteLink() {
-        binding.websiteLink.setOnClickListener {
-            val url = getString(R.string.website_url)
-            ExternalNavigation.openInExternalApp(this, url) {
-                showError(getString(R.string.error_opening_link))
             }
         }
     }
@@ -131,10 +116,10 @@ class ConnectionActivity : AppCompatActivity() {
 
     private fun setupActionButton() {
         binding.actionButton.setOnClickListener {
-            when (connectionSetup.setup.value.state) {
-                ConnectionState.READY, ConnectionState.ERROR -> checkAddress()
-                ConnectionState.VERIFIED -> connect()
-                else -> {}
+            val state = connectionSetup.setup.value.state
+            when {
+                state.canCheck -> checkAddress()
+                state == ConnectionState.VERIFIED -> connect()
             }
         }
     }
@@ -182,15 +167,6 @@ class ConnectionActivity : AppCompatActivity() {
 
     private fun connect() {
         val result = connectionSetup.takeVerified() ?: return
-        if (!ServerCertificatePin.isApplicable(
-                ServerOrigin.normalize(result.serverUrl),
-                result.instanceId,
-                prefs.trustedServerOrigin,
-                prefs.trustedServerInstanceId
-            )
-        ) {
-            prefs.clearTrustedServerCertificate()
-        }
         prefs.saveConnectedServer(result.serverUrl, result.instanceId)
         navigateToMain()
     }
@@ -200,7 +176,7 @@ class ConnectionActivity : AppCompatActivity() {
     }
 
     private fun showError(message: String, notify: Boolean = true) {
-        TransitionManager.endTransitions(binding.root)
+        TransitionManager.beginDelayedTransition(binding.root, MaterialFadeThrough())
         binding.statusText.visibility = View.VISIBLE
         binding.statusText.text = message
         binding.statusText.setTextColor(MaterialColors.getColor(binding.statusText, android.R.attr.colorError))
@@ -208,23 +184,12 @@ class ConnectionActivity : AppCompatActivity() {
     }
 
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
-        menuInflater.inflate(R.menu.menu_connection, menu)
+        menuInflater.inflate(R.menu.menu_common, menu)
         return true
     }
 
-    override fun onOptionsItemSelected(item: MenuItem): Boolean {
-        return when (item.itemId) {
-            R.id.menu_settings -> {
-                startActivity(Intent(this, SettingsActivity::class.java))
-                true
-            }
-            R.id.menu_about -> {
-                startActivity(Intent(this, AboutActivity::class.java))
-                true
-            }
-            else -> super.onOptionsItemSelected(item)
-        }
-    }
+    override fun onOptionsItemSelected(item: MenuItem): Boolean =
+        AppNavigation.handleMenu(this, item) || super.onOptionsItemSelected(item)
 
     private companion object {
         const val STATE_PENDING_QR_PAIRING = "pending_qr_pairing"

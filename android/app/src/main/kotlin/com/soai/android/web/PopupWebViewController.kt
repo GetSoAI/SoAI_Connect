@@ -1,11 +1,11 @@
+// Pop-up WebView dialogs and their lifecycle for web/PopupWebViewController.kt.
 // SPDX-License-Identifier: MIT
 
 package com.soai.android.web
 
-import android.app.Dialog
 import android.net.Uri
 import android.os.Message
-import android.view.ViewGroup
+import android.view.LayoutInflater
 import android.view.WindowManager
 import android.webkit.WebView
 import android.webkit.WebView.WebViewTransport
@@ -15,13 +15,14 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import com.soai.android.R
 import com.soai.android.databinding.DialogPopupWebviewBinding
+import com.soai.android.databinding.PageStatusBinding
 import com.soai.android.ui.ContentWindowInsets
 import com.soai.android.ui.SoAIWindowSystemBars
 
 class PopupWebViewController(
     private val activity: AppCompatActivity,
     private val serverUri: () -> Uri?,
-    private val configureHost: (WebViewHost, (String) -> Unit) -> Unit,
+    private val configureHost: (WebViewHost, WebHostWindow, (String) -> Unit) -> Unit,
     private val onPopupDismissed: (WebView) -> Unit
 ) {
 
@@ -39,13 +40,15 @@ class PopupWebViewController(
     }
 
     fun close(webView: WebView) {
-        val dialog = popups[webView]?.dialog ?: return
-        dialog.dismiss()
+        val popup = popups.remove(webView) ?: return
+        popup.dialog.setOnDismissListener(null)
+        popup.dialog.dismiss()
+        onPopupDismissed(webView)
+        popup.host.destroy()
     }
 
     fun dismissAll() {
-        popups.values.toList().forEach { popup -> popup.dialog.dismiss() }
-        popups.clear()
+        popups.keys.toList().forEach(::close)
     }
 
     fun clearSslPreferences() {
@@ -64,46 +67,30 @@ class PopupWebViewController(
     }
 
     fun handleRenderProcessCrash(webView: WebView): Boolean {
-        val dialog = popups[webView]?.dialog ?: return false
-        dialog.dismiss()
+        if (webView !in popups) return false
+        close(webView)
         return true
     }
 
-    private fun createPopup(): Popup {
-        val dialog = ComponentDialog(activity, R.style.Theme_SoAI_FullScreenDialog)
-        val popupBinding = DialogPopupWebviewBinding.inflate(activity.layoutInflater)
-        dialog.setContentView(popupBinding.root)
-        dialog.setOnShowListener {
-            val popupWindow = requireNotNull(dialog.window)
-            SoAIWindowSystemBars.hideStatusBar(popupWindow)
-            popupWindow.setLayout(
-                WindowManager.LayoutParams.MATCH_PARENT,
-                WindowManager.LayoutParams.MATCH_PARENT
-            )
+    fun applyTheme() {
+        popups.values.forEach { popup ->
+            popup.host.themeCrossfade.run(requireNotNull(popup.dialog.window), { popup.host.webView }) {
+                popup.dialog.context.setTheme(R.style.Theme_SoAI_FullScreenDialog)
+                popup.dialog.context.theme.applyStyle(R.style.Theme_SoAI_FullScreenDialog, true)
+                val binding = createContent(popup.dialog, popup.binding.toolbar.title)
+                popup.host.moveTo(PageStatusBinding.bind(binding.contentContainer))
+                popup.binding = binding
+            }
         }
-        ContentWindowInsets.applyBottom(popupBinding.contentContainer)
+    }
 
-        val popupWebView = WebView(activity).apply {
-            layoutParams = ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-            )
-        }
-        popupBinding.webViewContainer.addView(popupWebView)
-
-        val host = WebViewHost(
-            webView = popupWebView,
-            progressBar = popupBinding.progressBar,
-            errorLayout = popupBinding.errorLayout,
-            errorText = popupBinding.errorText,
-            retryButton = popupBinding.retryButton
-        )
-        configureHost(host) { title ->
-            popupBinding.toolbar.title = title.ifBlank { activity.getString(R.string.popup_title) }
-        }
-
-        popupBinding.toolbar.apply {
-            overflowIcon = ContextCompat.getDrawable(activity, R.drawable.ic_overflow_horiz)
+    private fun createContent(dialog: ComponentDialog, title: CharSequence?): DialogPopupWebviewBinding {
+        val binding = DialogPopupWebviewBinding.inflate(LayoutInflater.from(dialog.context))
+        dialog.setContentView(binding.root)
+        ContentWindowInsets.applyBottom(binding.contentContainer)
+        binding.toolbar.apply {
+            if (title != null) this.title = title
+            overflowIcon = ContextCompat.getDrawable(dialog.context, R.drawable.ic_overflow_horiz)
             inflateMenu(R.menu.menu_popup)
             setOnMenuItemClickListener { item ->
                 if (item.itemId != R.id.menu_close) return@setOnMenuItemClickListener false
@@ -111,21 +98,37 @@ class PopupWebViewController(
                 true
             }
         }
+        return binding
+    }
 
-        dialog.setOnDismissListener {
-            popups.remove(host.webView)
-            onPopupDismissed(host.webView)
-            host.destroy()
+    private fun createPopup(): Popup {
+        val dialog = ComponentDialog(activity, R.style.Theme_SoAI_FullScreenDialog)
+        val popupBinding = createContent(dialog, null)
+        val popupWindow = requireNotNull(dialog.window)
+        SoAIWindowSystemBars.hideStatusBar(popupWindow)
+        popupWindow.setLayout(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT
+        )
+
+        val host = WebViewHost(
+            activity, PageStatusBinding.bind(popupBinding.contentContainer), startsCovered = false
+        )
+        val popup = Popup(dialog, host, popupBinding)
+        val hostWindow = WebHostWindow(popupWindow, dialog.onBackPressedDispatcher)
+        configureHost(host, hostWindow) { title ->
+            popup.binding.toolbar.title = title.ifBlank { activity.getString(R.string.popup_title) }
         }
+
+        dialog.setOnDismissListener { close(host.webView) }
 
         dialog.onBackPressedDispatcher.addCallback(dialog) {
             host.handleBack(serverUri()) { dialog.dismiss() }
         }
 
-        val popup = Popup(dialog, host)
         popups[host.webView] = popup
         return popup
     }
 
-    private data class Popup(val dialog: Dialog, val host: WebViewHost)
+    private class Popup(val dialog: ComponentDialog, val host: WebViewHost, var binding: DialogPopupWebviewBinding)
 }

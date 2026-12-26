@@ -13,8 +13,10 @@ import java.util.concurrent.atomic.AtomicBoolean
 class SoAIApplication : Application(), Application.ActivityLifecycleCallbacks {
 
     private var startedActivityCount = 0
-    private val incognitoInvalidated = AtomicBoolean(false)
     private val foreground = AtomicBoolean(false)
+    private val externalScreens = mutableSetOf<Pair<Activity, ExternalScreen>>()
+
+    enum class ExternalScreen { UPLOAD, DOWNLOAD }
 
     override fun onCreate() {
         super.onCreate()
@@ -26,19 +28,24 @@ class SoAIApplication : Application(), Application.ActivityLifecycleCallbacks {
         }
     }
 
-    fun consumeIncognitoInvalidation(): Boolean {
-        return incognitoInvalidated.getAndSet(false)
-    }
-
     fun isAppForegrounded(): Boolean {
         return foreground.get()
     }
 
+    fun hasExternalScreen(): Boolean = externalScreens.isNotEmpty()
+
+    fun onExternalScreenOpened(owner: Activity, screen: ExternalScreen) {
+        externalScreens.add(owner to screen)
+    }
+
+    fun onExternalScreenClosed(owner: Activity, screen: ExternalScreen) {
+        if (externalScreens.remove(owner to screen)) invalidateIncognitoData()
+    }
+
     private fun invalidateIncognitoData() {
         val prefs = AppPreferences.getInstance(this)
-        if (!prefs.incognitoMode) return
+        if (!prefs.incognitoMode || foreground.get() || externalScreens.isNotEmpty()) return
 
-        incognitoInvalidated.set(true)
         WebViewDataCleaner.clearSessionData()
         SoAINotificationServiceController.stop(this)
     }
@@ -62,7 +69,12 @@ class SoAIApplication : Application(), Application.ActivityLifecycleCallbacks {
     override fun onActivityResumed(activity: Activity) {}
     override fun onActivityPaused(activity: Activity) {}
     override fun onActivitySaveInstanceState(activity: Activity, outState: android.os.Bundle) {}
-    override fun onActivityDestroyed(activity: Activity) {}
+
+    override fun onActivityDestroyed(activity: Activity) {
+        if (externalScreens.removeAll { it.first === activity } && !activity.isChangingConfigurations) {
+            invalidateIncognitoData()
+        }
+    }
 
     companion object {
         lateinit var instance: SoAIApplication

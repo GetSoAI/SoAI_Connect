@@ -19,21 +19,7 @@ object CleartextPolicy {
         val literal = parseLiteralAddress(host)
         if (literal != null) return isPrivateAddress(literal)
         if (isPrivateHostname(host)) return true
-        return resolvesToPrivateAddresses(host, resolveAddresses)
-    }
-
-    private fun resolvesToPrivateAddresses(
-        host: String,
-        resolveAddresses: (String) -> List<InetAddress>
-    ): Boolean {
-        val addresses = try {
-            resolveAddresses(host)
-        } catch (_: UnknownHostException) {
-            return false
-        } catch (_: SecurityException) {
-            return false
-        }
-        return addresses.isNotEmpty() && addresses.all { address -> isPrivateAddress(address) }
+        return allResolvedAddressesMatch(host, resolveAddresses, ::isPrivateAddress)
     }
 
     private fun resolveHostAddresses(host: String): List<InetAddress> {
@@ -53,9 +39,7 @@ object CleartextPolicy {
             return address.isSiteLocalAddress || isSharedAddressSpace(address)
         }
         if (address is Inet6Address) {
-            if (address.isSiteLocalAddress) return true
-            val firstByte = address.address.firstOrNull()?.toInt()?.and(UNIQUE_LOCAL_MASK)
-            return firstByte == UNIQUE_LOCAL_PREFIX
+            return address.isSiteLocalAddress || address.isUniqueLocal()
         }
         return false
     }
@@ -89,8 +73,6 @@ object CleartextPolicy {
     private const val LOCALHOST = "localhost"
     private const val IPV4_PART_COUNT = 4
     private const val IPV4_PART_MAX_DIGITS = 3
-    private const val UNIQUE_LOCAL_MASK = 0xFE
-    private const val UNIQUE_LOCAL_PREFIX = 0xFC
     private const val BYTE_MASK = 0xFF
     private const val SHARED_FIRST_OCTET = 100
 

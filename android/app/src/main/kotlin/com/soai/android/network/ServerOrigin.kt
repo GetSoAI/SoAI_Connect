@@ -9,12 +9,14 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 object ServerOrigin {
 
+    private fun parseUri(url: String): URI? = try {
+        URI(url)
+    } catch (_: Exception) {
+        null
+    }
+
     fun normalize(url: String): String? {
-        val uri = try {
-            URI(url)
-        } catch (exception: Exception) {
-            return null
-        }
+        val uri = parseUri(url) ?: return null
         val scheme = uri.scheme ?: return null
         val host = uri.host ?: return null
         return normalize(scheme, host, uri.port)
@@ -27,21 +29,18 @@ object ServerOrigin {
     }
 
     fun normalizeTlsEndpoint(url: String): String? {
-        val uri = try {
-            URI(url)
-        } catch (exception: Exception) {
-            return null
-        }
+        val uri = parseUri(url) ?: return null
         if (uri.scheme?.lowercase() !in setOf("https", "wss")) return null
         return normalize("https", uri.host ?: return null, uri.port)
     }
 
     internal fun normalize(scheme: String, host: String, requestedPort: Int): String? {
         val normalizedScheme = scheme.lowercase()
+        if (normalizedScheme != "http" && normalizedScheme != "https") return null
         val normalizedHost = host.lowercase().removeSurrounding("[", "]")
         if (normalizedHost.isBlank()) return null
-        val port = normalizePort(normalizedScheme, requestedPort)
-        if (port == -1) return null
+        val port = if (requestedPort == -1) defaultPort(normalizedScheme) else requestedPort
+        if (port !in 1..65535) return null
         val formattedHost = if (normalizedHost.contains(':')) {
             if (!ipv6Literal.matches(normalizedHost)) return null
             val literal = "http://[$normalizedHost]/".toHttpUrlOrNull()?.host ?: return null
@@ -66,12 +65,9 @@ object ServerOrigin {
         return originA == originB
     }
 
-    private fun normalizePort(scheme: String, port: Int): Int {
-        if (port != -1) return port.takeIf { it in 1..65535 } ?: -1
-        return when (scheme) {
-            "http" -> 80
-            "https" -> 443
-            else -> -1
-        }
+    internal fun defaultPort(scheme: String): Int = when (scheme) {
+        "http" -> 80
+        "https" -> 443
+        else -> -1
     }
 }

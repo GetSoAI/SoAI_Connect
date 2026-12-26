@@ -4,6 +4,7 @@ package com.soai.android.web
 
 import android.Manifest
 import android.content.ClipData
+import android.content.ContentResolver
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -21,6 +22,10 @@ import com.soai.android.R
 import java.io.File
 import java.io.IOException
 
+internal fun isExternalContent(uri: Uri, packageName: String): Boolean =
+    uri.scheme == ContentResolver.SCHEME_CONTENT && !uri.authority.isNullOrBlank() &&
+        uri.authority?.substringAfterLast('@') != "$packageName.fileprovider"
+
 class WebFileChooser(
     private val activity: AppCompatActivity,
     private val launchIntent: (Intent) -> Unit,
@@ -31,15 +36,20 @@ class WebFileChooser(
     private enum class RequestPhase { IDLE, CAMERA_PERMISSION, PICKER }
 
     private var requestPhase = RequestPhase.IDLE
-    private var pendingCallback: ValueCallback<Array<Uri>>? = null
-    private var pendingOwner: WebView? = null
-    private var pendingFallbackIntent: Intent? = null
-    private var cameraCaptureUri: Uri? = null
-    private var cameraCaptureFile: File? = null
+    private class Selection(val owner: WebView?, val callback: ValueCallback<Array<Uri>>) {
+        var fallback: Intent? = null
+    }
+
+    private class Capture(val uri: Uri, val file: File)
+
+    private var pending: Selection? = null
+    private var capture: Capture? = null
+
+    internal val pickerPending: Boolean get() = requestPhase == RequestPhase.PICKER
 
     fun saveState(outState: Bundle) {
         outState.putString(REQUEST_PHASE, requestPhase.name)
-        cameraCaptureFile?.let { file -> outState.putString(CAPTURE_FILE, file.name) }
+        capture?.file?.let { file -> outState.putString(CAPTURE_FILE, file.name) }
     }
 
     fun restoreState(savedState: Bundle?) {
@@ -50,7 +60,7 @@ class WebFileChooser(
         val file = CameraCaptureFiles.savedCapture(directory, savedState?.getString(CAPTURE_FILE)) ?: return
         val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.fileprovider", file)
         revokeCameraUriPermission(uri)
-        file.delete()
+        CameraCaptureFiles.remove(file)
     }
 
     fun show(
@@ -58,66 +68,88 @@ class WebFileChooser(
         callback: ValueCallback<Array<Uri>>,
         params: WebChromeClient.FileChooserParams
     ) {
-        if (requestPhase != RequestPhase.IDLE || pendingCallback != null) {
+        if (requestPhase != RequestPhase.IDLE || pending != null) {
             callback.onReceiveValue(null)
             return
         }
-        pendingCallback = callback
-        pendingOwner = owner
+        val selection = Selection(owner, callback)
+        pending = selection
 
         try {
             if (!params.isCaptureEnabled || !acceptsImages(params)) {
-                launchPicker(params.createIntent())
+                launchPicker(selectionIntent(params))
                 return
             }
-            pendingFallbackIntent = params.createIntent()
+            selection.fallback = selectionIntent(params)
             if (!hasCameraPermission()) {
                 requestPhase = RequestPhase.CAMERA_PERMISSION
                 requestCameraPermission()
                 return
             }
-            launchCaptureOrFallback(true)
+            launchCaptureOrFallback(selection, true)
         } catch (exception: RuntimeException) {
-            requestPhase = RequestPhase.IDLE
-            Log.w(TAG, "Unable to launch file chooser", exception)
-            abortPending()
-            onPickerUnavailable()
+            pickerFailed(exception)
         }
     }
 
     fun onCameraPermissionResult(granted: Boolean) {
         if (requestPhase != RequestPhase.CAMERA_PERMISSION) return
         requestPhase = RequestPhase.IDLE
-        if (pendingCallback == null) return
+        val selection = pending ?: return
 
         try {
-            launchCaptureOrFallback(granted)
+            launchCaptureOrFallback(selection, granted)
         } catch (exception: RuntimeException) {
-            Log.w(TAG, "Unable to launch file chooser", exception)
-            abortPending()
-            onPickerUnavailable()
+            pickerFailed(exception)
         }
     }
 
-    private fun launchCaptureOrFallback(captureAllowed: Boolean) {
+    private fun pickerFailed(exception: RuntimeException) {
+        requestPhase = RequestPhase.IDLE
+        Log.w(TAG, "Unable to launch file chooser", exception)
+        abortPending()
+        onPickerUnavailable()
+    }
+
+    private fun selectionIntent(params: WebChromeClient.FileChooserParams): Intent {
+        return params.createIntent().apply {
+            if (params.mode == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE) {
+                putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+            }
+        }
+    }
+
+    private fun selectedUris(result: ActivityResult): Array<Uri>? {
+        if (result.resultCode != AppCompatActivity.RESULT_OK) return null
+        val selection = result.data?.clipData
+        val selected = if (selection == null || selection.itemCount == 0) {
+            WebChromeClient.FileChooserParams.parseResult(result.resultCode, result.data) ?: return null
+        } else {
+            Array(selection.itemCount) { index -> selection.getItemAt(index).uri ?: return null }
+        }
+        return selected.takeIf { uris ->
+            uris.isNotEmpty() && uris.all { uri ->
+                uri == capture?.uri || isExternalContent(uri, activity.packageName)
+            }
+        }
+    }
+
+    private fun launchCaptureOrFallback(selection: Selection, captureAllowed: Boolean) {
         if (captureAllowed) {
             try {
                 val captureIntent = tryCreateCameraCaptureIntent()
                 if (captureIntent != null) {
                     launchPicker(captureIntent)
-                    pendingFallbackIntent = null
+                    selection.fallback = null
                     return
                 }
             } catch (exception: RuntimeException) {
                 Log.w(TAG, "Camera capture unavailable; opening file selection", exception)
-                cameraCaptureUri?.let(::revokeCameraUriPermission)
-                cameraCaptureFile?.delete()
-                cameraCaptureUri = null
-                cameraCaptureFile = null
+                releaseCapture()
             }
         }
-        val fallbackIntent = pendingFallbackIntent
-        pendingFallbackIntent = null
+        val fallbackIntent = selection.fallback
+        selection.fallback = null
         if (fallbackIntent == null) {
             abortPending()
             onPickerUnavailable()
@@ -146,51 +178,33 @@ class WebFileChooser(
     fun handleResult(result: ActivityResult) {
         if (requestPhase != RequestPhase.PICKER) return
         requestPhase = RequestPhase.IDLE
-        val callback = pendingCallback ?: return
-        pendingCallback = null
-        pendingOwner = null
+        val callback = pending?.callback ?: return
+        pending = null
 
-        val uris = WebChromeClient.FileChooserParams.parseResult(result.resultCode, result.data)
-        val capturedUri = cameraCaptureUri
-        val capturedFile = cameraCaptureFile
-        cameraCaptureUri = null
-        cameraCaptureFile = null
+        val selected = selectedUris(result)
+        val captured = capture?.uri
+        val file = capture?.file
+        val useCapture = captured != null && result.resultCode == AppCompatActivity.RESULT_OK &&
+            (selected == null || captured in selected)
+        val validCapture = useCapture && file?.isFile == true && file.length() > 0L
+        releaseCapture(keepFile = validCapture)
+        callback.onReceiveValue(when {
+            !useCapture -> selected
+            !validCapture -> null
+            selected != null -> selected
+            else -> arrayOf(captured)
+        })
+    }
 
-        if (capturedUri != null) {
-            revokeCameraUriPermission(capturedUri)
-        }
-
-        if (uris != null) {
-            if (capturedUri != null && uris.any { uri -> uri == capturedUri }) {
-                if (capturedFile?.isFile != true || capturedFile.length() == 0L) {
-                    capturedFile?.delete()
-                    callback.onReceiveValue(null)
-                    return
-                }
-                callback.onReceiveValue(uris)
-                return
-            }
-            capturedFile?.delete()
-            callback.onReceiveValue(uris)
-            return
-        }
-
-        if (result.resultCode == AppCompatActivity.RESULT_OK && capturedUri != null) {
-            if (capturedFile?.isFile != true || capturedFile.length() == 0L) {
-                capturedFile?.delete()
-                callback.onReceiveValue(null)
-                return
-            }
-            callback.onReceiveValue(arrayOf(capturedUri))
-            return
-        }
-
-        capturedFile?.delete()
-        callback.onReceiveValue(null)
+    private fun releaseCapture(keepFile: Boolean = false) {
+        val active = capture ?: return
+        revokeCameraUriPermission(active.uri)
+        if (!keepFile) CameraCaptureFiles.remove(active.file)
+        capture = null
     }
 
     fun cancelFor(owner: WebView) {
-        if (pendingOwner != owner) return
+        if (pending?.owner != owner) return
         abortPending()
     }
 
@@ -199,17 +213,9 @@ class WebFileChooser(
     }
 
     private fun abortPending() {
-        val capturedUri = cameraCaptureUri
-        if (capturedUri != null) {
-            revokeCameraUriPermission(capturedUri)
-        }
-        cameraCaptureFile?.delete()
-        cameraCaptureUri = null
-        cameraCaptureFile = null
-        pendingFallbackIntent = null
-        val callback = pendingCallback
-        pendingCallback = null
-        pendingOwner = null
+        releaseCapture()
+        val callback = pending?.callback
+        pending = null
         callback?.onReceiveValue(null)
     }
 
@@ -231,12 +237,11 @@ class WebFileChooser(
             FileProvider.getUriForFile(activity, "${activity.packageName}.fileprovider", photoFile)
         } catch (exception: IllegalArgumentException) {
             Log.w(TAG, "Unable to create capture content URI", exception)
-            photoFile.delete()
+            CameraCaptureFiles.remove(photoFile)
             return null
         }
 
-        cameraCaptureUri = uri
-        cameraCaptureFile = photoFile
+        capture = Capture(uri, photoFile)
         val intent = Intent(MediaStore.ACTION_IMAGE_CAPTURE).apply {
             putExtra(MediaStore.EXTRA_OUTPUT, uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
@@ -248,10 +253,7 @@ class WebFileChooser(
             PackageManager.MATCH_DEFAULT_ONLY
         )
         if (resolved.isEmpty()) {
-            revokeCameraUriPermission(uri)
-            photoFile.delete()
-            cameraCaptureUri = null
-            cameraCaptureFile = null
+            releaseCapture()
             return null
         }
 

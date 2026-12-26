@@ -1,76 +1,107 @@
+// Single-use notification launch routing for notifications/SoAINotificationLaunchRouter.kt.
 // SPDX-License-Identifier: MIT
 
 package com.soai.android.notifications
 
 import android.content.Intent
 import android.net.Uri
-import android.webkit.WebView
+import android.os.Bundle
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.net.toUri
-import androidx.lifecycle.lifecycleScope
+import com.soai.android.R
+import com.soai.android.data.AppPreferences
+import com.soai.android.network.ServerConnection
 import com.soai.android.network.ServerOrigin
-import kotlinx.coroutines.launch
-import org.json.JSONObject
+import com.soai.android.web.WebPageFailure
+import com.soai.android.notifications.SoAINotificationDeepLinks.Destination
 
-class SoAINotificationLaunchRouter(
+internal class SoAINotificationLaunchRouter(
     private val activity: AppCompatActivity,
     private val openExternalUrl: (Uri) -> Unit
 ) {
+    private data class Launch(val id: String, val server: String?, val instance: String?)
 
-    fun consume(intent: Intent?, serverUrl: String): String {
-        markOpenedNotificationRead(intent)
-        openExternalNotificationUrl(intent)
-        return resolveLaunchUrl(intent, serverUrl)
-    }
+    private var pending: Launch? = null
+    val hasPending: Boolean get() = pending != null
 
-    fun dispatch(webView: WebView, intent: Intent?, serverUrl: String) {
-        val launchUrl = consume(intent, serverUrl)
-        val loadedUrl = webView.url
-        if (loadedUrl != null && ServerOrigin.isSameOrigin(serverUrl.toUri(), loadedUrl.toUri())) {
-            navigateLoadedPage(webView, launchUrl)
-        } else {
-            webView.loadUrl(launchUrl)
+    fun saveState(outState: Bundle) {
+        outState.putBoolean(CONSUMED, !hasPending)
+        pending?.let { launch ->
+            outState.putString(SoAINotificationDeepLinks.EXTRA_NOTIFICATION_ID, launch.id)
+            outState.putString(SoAINotificationDeepLinks.EXTRA_SERVER, launch.server)
+            outState.putString(SoAINotificationDeepLinks.EXTRA_INSTANCE, launch.instance)
         }
     }
 
-    private fun navigateLoadedPage(webView: WebView, launchUrl: String) {
-        val route = launchUrl.substringAfter('#', "")
-        if (route.isEmpty()) return
-        val fragmentLiteral = JSONObject.quote("#$route")
-        webView.evaluateJavascript("window.location.hash=$fragmentLiteral;", null)
+    fun restoreState(savedState: Bundle?, intent: Intent?) {
+        if (isAlreadyConsumed(savedState?.getBoolean(CONSUMED), intent?.flags ?: 0)) return
+        val extras = if (savedState?.containsKey(SoAINotificationDeepLinks.EXTRA_NOTIFICATION_ID) == true) {
+            savedState
+        } else intent?.extras
+        readLaunch(extras)
     }
 
-    private fun markOpenedNotificationRead(intent: Intent?) {
-        val notificationId = intent?.getStringExtra(SoAINotificationDeepLinks.EXTRA_NOTIFICATION_ID)
-            ?.trim()
-            ?.ifBlank { null }
-            ?: return
-        intent.removeExtra(SoAINotificationDeepLinks.EXTRA_NOTIFICATION_ID)
-        activity.lifecycleScope.launch {
-            SoAINotificationReadMarker.markRead(activity, notificationId)
+    fun readLaunch(extras: Bundle?) {
+        if (extras == null) return
+        val id = extras.getString(SoAINotificationDeepLinks.EXTRA_NOTIFICATION_ID)?.let(::normalizedNotificationId) ?: return
+        pending = Launch(id, extras.getString(SoAINotificationDeepLinks.EXTRA_SERVER),
+            extras.getString(SoAINotificationDeepLinks.EXTRA_INSTANCE))
+    }
+
+    fun cancel() {
+        pending = null
+    }
+
+    suspend fun consumeRoute(
+        server: ServerConnection,
+        onFailure: (NotificationOpenResult.Failed) -> Unit
+    ): String? {
+        val launch = pending ?: return null
+        val prefs = AppPreferences.getInstance(activity)
+        if (prefs.incognitoMode || !matchesServer(server.url, server.instanceId, launch.server,
+                launch.instance, prefs.notificationBaselineServerUrl)
+        ) {
+            cancel()
+            return null
+        }
+        val result = SoAINotificationReadMarker.open(activity, server, launch.id)
+        if (pending !== launch) return null
+        val link = when (result) {
+            is NotificationOpenResult.Failed -> {
+                if (!WebPageFailure.isRecoverable(result.message) && result.message != R.string.page_error_certificate) cancel()
+                onFailure(result)
+                return null
+            }
+            is NotificationOpenResult.Opened -> result.record.link
+        }
+        cancel()
+        SoAINotificationPresenter.cancel(activity, launch.id)
+        return when (val destination = SoAINotificationDeepLinks.destination(link ?: return null)) {
+            is Destination.Route -> destination.value
+            is Destination.External -> {
+                openExternalUrl(destination.url.toUri())
+                null
+            }
+            null -> {
+                onFailure(NotificationOpenResult.Failed(R.string.error_opening_link))
+                null
+            }
         }
     }
 
-    private fun openExternalNotificationUrl(intent: Intent?) {
-        val externalUrl = intent?.getStringExtra(SoAINotificationDeepLinks.EXTRA_EXTERNAL_URL)
-            ?.trim()
-            ?.ifBlank { null }
-            ?: return
-        intent.removeExtra(SoAINotificationDeepLinks.EXTRA_EXTERNAL_URL)
-        val uri = externalUrl.toUri()
-        val scheme = uri.scheme?.lowercase()
-        if (scheme == "http" || scheme == "https") {
-            openExternalUrl(uri)
-        }
-    }
+    companion object {
+        private const val CONSUMED = "notification_launch_consumed"
 
-    private fun resolveLaunchUrl(intent: Intent?, serverUrl: String): String {
-        val route = intent?.getStringExtra(SoAINotificationDeepLinks.EXTRA_ROUTE)
-            ?.trim()
-            ?.removePrefix("#")
-            ?.ifBlank { null }
-            ?: return serverUrl
-        intent.removeExtra(SoAINotificationDeepLinks.EXTRA_ROUTE)
-        return "${serverUrl.substringBefore("#").trimEnd('/')}#$route"
+        internal fun matchesServer(
+            url: String, instanceId: String, launchUrl: String?, launchId: String?, baselineUrl: String?
+        ): Boolean {
+            if (launchUrl == null && launchId == null) return url == baselineUrl
+            val origin = ServerOrigin.normalize(url) ?: return false
+            return launchUrl != null && ServerOrigin.normalize(launchUrl) == origin && launchId == instanceId
+        }
+
+        internal fun isAlreadyConsumed(savedConsumed: Boolean?, intentFlags: Int): Boolean {
+            return savedConsumed ?: (intentFlags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0)
+        }
     }
 }

@@ -8,9 +8,14 @@ import android.util.Log
 import android.os.Build
 import androidx.core.content.edit
 import com.soai.android.R
+import com.soai.android.network.SavedCertificate
 import com.soai.android.network.SessionCertificateTrust
+import com.soai.android.network.ServerOrigin
+import com.soai.android.network.ServerConnection
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import com.soai.android.notifications.SoAINotificationSeenStorage
 import org.json.JSONArray
+import com.soai.android.notifications.decodeNotificationIds
 import java.util.UUID
 import com.soai.android.web.AndroidDeviceIdentity
 
@@ -32,18 +37,6 @@ class AppPreferences private constructor(context: Context) : SoAINotificationSee
     var serverInstanceId: String?
         get() = prefs.getString(KEY_SERVER_INSTANCE_ID, null)
         set(value) = prefs.edit { putString(KEY_SERVER_INSTANCE_ID, value) }
-
-    var trustedServerOrigin: String?
-        get() = prefs.getString(KEY_TRUSTED_SERVER_ORIGIN, null)
-        set(value) = prefs.edit { putString(KEY_TRUSTED_SERVER_ORIGIN, value) }
-
-    var trustedServerInstanceId: String?
-        get() = prefs.getString(KEY_TRUSTED_SERVER_INSTANCE_ID, null)
-        set(value) = prefs.edit { putString(KEY_TRUSTED_SERVER_INSTANCE_ID, value) }
-
-    var trustedServerCertSha256: String?
-        get() = prefs.getString(KEY_TRUSTED_SERVER_CERT_SHA256, null)
-        set(value) = prefs.edit { putString(KEY_TRUSTED_SERVER_CERT_SHA256, value) }
 
     val wolMac: String?
         get() = prefs.getString(KEY_WOL_MAC, null)
@@ -70,6 +63,20 @@ class AppPreferences private constructor(context: Context) : SoAINotificationSee
         get() = prefs.getBoolean(KEY_WEB_CACHE_POPULATED, false)
         set(value) = prefs.edit { putBoolean(KEY_WEB_CACHE_POPULATED, value) }
 
+    val unfinishedDownloadUri: String?
+        get() = prefs.getString(KEY_UNFINISHED_DOWNLOAD_URI, null)
+
+    fun recordUnfinishedDownload(uri: String?): Boolean {
+        val previous = unfinishedDownloadUri
+        val transaction = prefs.edit()
+        transaction.putString(KEY_UNFINISHED_DOWNLOAD_URI, uri)
+        if (transaction.commit()) return true
+        transaction.putString(KEY_UNFINISHED_DOWNLOAD_URI, previous)
+        if (!transaction.commit()) Log.e(TAG, "Unfinished download state could not be restored on disk")
+        return false
+    }
+
+    @get:Synchronized
     val deviceId: String
         get() {
             val stored = prefs.getString(KEY_DEVICE_ID, null)
@@ -115,32 +122,74 @@ class AppPreferences private constructor(context: Context) : SoAINotificationSee
         return AndroidDeviceIdentity(deviceId, deviceLabel)
     }
 
-    override var notificationBaselineServerUrl: String?
-        get() = prefs.getString(KEY_NOTIFICATION_BASELINE_SERVER_URL, null)
-        set(value) = prefs.edit { putString(KEY_NOTIFICATION_BASELINE_SERVER_URL, value) }
+    override val notificationBaselineServerUrl: String?
+        get() = prefs.all[KEY_NOTIFICATION_BASELINE_SERVER_URL] as? String
 
-    override var notificationSeenIds: List<String>
-        get() = decodeStringList(prefs.getString(KEY_NOTIFICATION_SEEN_IDS, null))
-        set(value) = prefs.edit { putString(KEY_NOTIFICATION_SEEN_IDS, encodeStringList(value)) }
+    override val notificationSeenIds: List<String>?
+        get() {
+            val values = prefs.all
+            val baseline = values[KEY_NOTIFICATION_BASELINE_SERVER_URL]
+            if (baseline != null && (baseline !is String || ServerOrigin.normalize(baseline) == null)) return null
+            return decodeNotificationIds(values[KEY_NOTIFICATION_SEEN_IDS])
+        }
 
-    fun clearTrustedServerCertificate() {
-        SessionCertificateTrust.clear()
+    override fun saveNotificationHistory(ids: List<String>, baselineServer: String?) {
         prefs.edit {
-            remove(KEY_TRUSTED_SERVER_ORIGIN)
-            remove(KEY_TRUSTED_SERVER_INSTANCE_ID)
-            remove(KEY_TRUSTED_SERVER_CERT_SHA256)
+            putString(KEY_NOTIFICATION_SEEN_IDS, JSONArray(ids).toString())
+            if (baselineServer != null) putString(KEY_NOTIFICATION_BASELINE_SERVER_URL, baselineServer)
         }
     }
 
+    private fun SharedPreferences.Editor.removeCertificate() {
+        remove(KEY_TRUSTED_SERVER_ORIGIN)
+        remove(KEY_TRUSTED_SERVER_INSTANCE_ID)
+        remove(KEY_TRUSTED_SERVER_CERT_SHA256)
+    }
+
+    fun clearTrustedServerCertificate() {
+        SessionCertificateTrust.clear()
+        prefs.edit { removeCertificate() }
+    }
+
     fun saveConnectedServer(serverUrl: String, instanceId: String) {
+        val origin = requireNotNull(ServerOrigin.normalize(serverUrl))
+        require(instanceId.isNotBlank())
+        val certificate = savedCertificate(origin, instanceId)
+        if (SessionCertificateTrust.fingerprintFor(origin, instanceId) == null) SessionCertificateTrust.clear()
         prefs.edit {
+            if (certificate == SavedCertificate.Absent) removeCertificate()
             putString(KEY_SERVER_URL, serverUrl)
             putString(KEY_SERVER_INSTANCE_ID, instanceId)
         }
     }
 
-    fun hasConnectedServer(): Boolean {
-        return !serverUrl.isNullOrBlank() && !serverInstanceId.isNullOrBlank()
+    fun hasConnectedServer(): Boolean = connection() != null || (serverUrl != null && hasInvalidSavedPin())
+
+    fun hasInvalidSavedPin(): Boolean = savedCertificate() == SavedCertificate.Invalid
+
+    internal fun savedCertificate(
+        origin: String? = serverUrl?.let(ServerOrigin::normalize),
+        instanceId: String? = serverInstanceId
+    ): SavedCertificate {
+        val values = prefs.all
+        return SavedCertificate.classify(
+            origin, instanceId, values[KEY_TRUSTED_SERVER_ORIGIN],
+            values[KEY_TRUSTED_SERVER_INSTANCE_ID], values[KEY_TRUSTED_SERVER_CERT_SHA256]
+        )
+    }
+
+    internal fun connection(): ServerConnection? {
+        val url = serverUrl ?: return null
+        val endpoint = url.toHttpUrlOrNull() ?: return null
+        if (endpoint.username.isNotEmpty() || endpoint.password.isNotEmpty() || endpoint.encodedPath != "/" ||
+            endpoint.query != null || endpoint.fragment != null
+        ) return null
+        val origin = ServerOrigin.normalize(url) ?: return null
+        val instance = serverInstanceId?.takeIf { it.isNotBlank() } ?: return null
+        val certificate = SessionCertificateTrust.resolve(origin, instance, savedCertificate(origin, instance))
+        if (certificate == SavedCertificate.Invalid) return null
+        val fingerprint = (certificate as? SavedCertificate.Binding)?.fingerprint
+        return ServerConnection(url, instance, fingerprint)
     }
 
     fun saveTrustedServerCertificate(origin: String, instanceId: String, fingerprint: String) {
@@ -151,11 +200,13 @@ class AppPreferences private constructor(context: Context) : SoAINotificationSee
         }
     }
 
+    private fun SharedPreferences.Editor.removeNotificationHistory() {
+        remove(KEY_NOTIFICATION_BASELINE_SERVER_URL)
+        remove(KEY_NOTIFICATION_SEEN_IDS)
+    }
+
     fun clearNativeNotificationState() {
-        prefs.edit {
-            remove(KEY_NOTIFICATION_BASELINE_SERVER_URL)
-            remove(KEY_NOTIFICATION_SEEN_IDS)
-        }
+        prefs.edit { removeNotificationHistory() }
     }
 
     fun clearServerState() {
@@ -163,36 +214,10 @@ class AppPreferences private constructor(context: Context) : SoAINotificationSee
         prefs.edit {
             remove(KEY_SERVER_URL)
             remove(KEY_SERVER_INSTANCE_ID)
-            remove(KEY_TRUSTED_SERVER_ORIGIN)
-            remove(KEY_TRUSTED_SERVER_INSTANCE_ID)
-            remove(KEY_TRUSTED_SERVER_CERT_SHA256)
-            remove(KEY_NOTIFICATION_BASELINE_SERVER_URL)
-            remove(KEY_NOTIFICATION_SEEN_IDS)
+            removeCertificate()
+            removeNotificationHistory()
             putBoolean(KEY_WEB_CACHE_POPULATED, false)
         }
-    }
-
-    private fun encodeStringList(values: List<String>): String {
-        val array = JSONArray()
-        values.forEach { value -> array.put(value) }
-        return array.toString()
-    }
-
-    private fun decodeStringList(encoded: String?): List<String> {
-        if (encoded.isNullOrBlank()) return emptyList()
-        val array = try {
-            JSONArray(encoded)
-        } catch (exception: Exception) {
-            Log.w(TAG, "Discarding malformed notification state", exception)
-            prefs.edit { remove(KEY_NOTIFICATION_SEEN_IDS) }
-            return emptyList()
-        }
-        val result = mutableListOf<String>()
-        for (index in 0 until array.length()) {
-            val value = array.optString(index).trim()
-            if (value.isNotBlank()) result.add(value)
-        }
-        return result
     }
 
     companion object {
@@ -208,6 +233,7 @@ class AppPreferences private constructor(context: Context) : SoAINotificationSee
         private const val KEY_WOL_PORT = "wol_port"
         private const val KEY_ANDROID_NOTIFICATIONS_ENABLED = "android_notifications_enabled"
         private const val KEY_WEB_CACHE_POPULATED = "web_cache_populated"
+        private const val KEY_UNFINISHED_DOWNLOAD_URI = "unfinished_download_uri"
         private const val KEY_DEVICE_ID = "device_id"
         private const val KEY_DEVICE_LABEL = "device_label"
         private const val KEY_NOTIFICATION_BASELINE_SERVER_URL = "notification_baseline_server_url"

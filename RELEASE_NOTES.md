@@ -1,5 +1,46 @@
 # SoAI Connect Release Notes
 
+## 1.1.0
+
+SoAI Connect 1.1.0 lets you save files from the WebUI, view charts and the audio visualizer in fullscreen, and upload files in Incognito Mode. If the connection drops, Connect can reopen the page you were using.
+
+### Highlights
+
+- Save chat exports, File Explorer files, logs, and other WebUI downloads to your device. Android asks where to save each file. Longer downloads show progress and a Cancel button. If Android System WebView is too old for downloads, Connect asks you to update it.
+- If a download stops partway through, Connect tries to remove the incomplete file. If Android closes the app and Connect cannot confirm whether the download finished, it leaves the file in place. Check it before downloading again.
+- Fullscreen also works in pop-up windows. Press Back once to leave fullscreen without closing the window.
+- If a page fails to load because the server or network is unavailable, Connect keeps checking while the app is in the foreground. It reloads the page when the server responds.
+
+### Improvements
+
+- An Incognito session now stays open while you choose files, take a photo to upload, or pick where to save a download. When the session ends, Connect clears temporary photos taken for upload.
+- Android alerts now describe more server events in your language, including knowledge indexing, model downloads, private messages, GPU temperature, storage, and quota warnings. Dates, sizes, and temperatures follow your device's language.
+- If you tap Reload while the server is unreachable, the current page stays on screen.
+- If Android closes Connect in the background, opening it from recent apps restores the last WebUI page. Incognito sessions start fresh.
+- Switching between light and dark themes or connecting a keyboard no longer reloads the page.
+- Loading and error screens, pop-up windows, and theme changes use short transitions that follow Android's animation setting. A message appears if a page takes longer than usual to load.
+- The background notification stays the same during brief reconnections.
+- Tapping a control in the WebUI no longer flashes a highlight over it.
+- Buttons, menus, and messages have updated translations in many languages.
+- Connect now uses AndroidX WebKit 1.18.0, AndroidX Core and Core KTX 1.20.0, and ZXing Core 3.6.0.
+
+### Fixes
+
+- Setup now rejects IPv4 addresses that contain a number above 255. Previously, Connect could mistake them for hostnames.
+- Slow responses on some ports could cause setup to miss a server on another port. Connect now allows time to check each port and inspect the server certificate.
+- If a different SoAI server answers at your saved address, Connect stops and reports the mismatch. Confirm the address with your server administrator before reconnecting.
+- Selecting several files for one upload now adds all of them.
+- Microphone recording works in the WebUI after you grant permission.
+- Reopening the app from recent apps no longer opens an old alert again.
+- Tapping an alert while an error screen is shown now loads the page for that alert.
+- Alerts that you read on another device while your phone was offline are removed when it reconnects.
+- Rotating the screen during a device name change or logout no longer interrupts the request.
+- When you retry a device name change or logout in Settings after losing the connection, Connect checks whether the server already applied it, even on accounts with thousands of active sessions. If Connect cannot verify your session, it stops before sending the request again.
+- If the saved certificate details are incomplete, Connect blocks the connection until you reset the saved certificate. After checking with your server administrator, use **Settings → Security → Reset Trusted Certificate** and verify the fingerprint before trusting the certificate again.
+- Resetting the trusted certificate takes effect even if you rotate the device before leaving Settings.
+- If the HTTPS connection drops during setup, for example when a server restarts behind a reverse proxy, Connect retries the page when the server responds. A dropped connection alone no longer triggers a certificate warning.
+- If a server certificate changes more than once while the app is running, Connect asks for approval each time so that background alerts can resume.
+
 ## 1.0.8
 
 SoAI Connect 1.0.8 adds Android Back support for WebUI menus, dialogs, and sidebars. It also fixes connection setup and repeated notifications.

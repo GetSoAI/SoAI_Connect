@@ -1,40 +1,45 @@
+// Transport-bound WebUI credential selection for web/SoAISessionCookies.kt.
 // SPDX-License-Identifier: MIT
 
 package com.soai.android.web
 
-import java.net.URI
+import android.webkit.CookieManager
+import com.soai.android.network.ServerOrigin
 
 internal object SoAISessionCookies {
-    fun hasAuthentication(serverUrl: String, cookieHeader: String?): Boolean {
-        return cookieValue(cookieHeader, names(serverUrl).auth) != null
-    }
+    class Credentials(val authentication: String?, val csrf: String?, val header: String?)
 
-    fun csrfToken(serverUrl: String, cookieHeader: String?): String? {
-        return cookieValue(cookieHeader, names(serverUrl).csrf)
-    }
+    fun current(serverUrl: String, cookies: CookieManager = CookieManager.getInstance()): Credentials? =
+        resolve(serverUrl, cookies.getCookie(serverUrl))
 
-    private fun cookieValue(cookieHeader: String?, name: String): String? {
-        if (cookieHeader.isNullOrBlank()) return null
-        return cookieHeader
-            .split(';')
-            .asSequence()
-            .map { part -> part.trim() }
-            .mapNotNull { part ->
-                val separator = part.indexOf('=')
-                if (separator <= 0) return@mapNotNull null
-                val cookieName = part.substring(0, separator).trim()
-                if (cookieName != name) return@mapNotNull null
-                part.substring(separator + 1).trim().ifBlank { null }
-            }
-            .firstOrNull()
-    }
+    fun hasAuthentication(serverUrl: String, cookieHeader: String?): Boolean =
+        authentication(serverUrl, cookieHeader) != null
 
-    private fun names(serverUrl: String): CookieNames {
-        return when (URI(serverUrl).scheme?.lowercase()) {
+    fun authentication(serverUrl: String, cookieHeader: String?): String? =
+        resolve(serverUrl, cookieHeader)?.authentication
+
+    fun resolve(serverUrl: String, cookieHeader: String?): Credentials? {
+        val names = when (ServerOrigin.normalize(serverUrl)?.substringBefore(':')) {
             "http" -> HTTP_COOKIE_NAMES
             "https" -> HTTPS_COOKIE_NAMES
-            else -> error("Configured server URL has no supported WebUI cookie transport")
+            else -> return null
         }
+        var authentication: String? = null
+        var csrf: String? = null
+        for (part in cookieHeader.orEmpty().split(';')) {
+            val value = part.substringAfter('=', "").trim()
+            when (part.substringBefore('=').trim()) {
+                names.auth -> {
+                    if (authentication != null && authentication != value) return null
+                    authentication = value
+                }
+                names.csrf -> {
+                    if (csrf != null && csrf != value) return null
+                    csrf = value
+                }
+            }
+        }
+        return Credentials(authentication?.ifEmpty { null }, csrf?.ifEmpty { null }, cookieHeader)
     }
 
     private data class CookieNames(val auth: String, val csrf: String)

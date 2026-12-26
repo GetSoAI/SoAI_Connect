@@ -6,17 +6,22 @@ package com.soai.android.web
 import android.webkit.CookieManager
 import android.webkit.WebStorage
 import android.webkit.WebView
+import com.soai.android.SoAIApplication
+import com.soai.android.data.AppPreferences
 import com.soai.android.network.SessionCertificateTrust
+import java.io.File
 
 internal interface WebSessionDataOwner {
     fun onSessionDataClearing()
+    fun onCertificateClearing()
 }
 
 object WebViewDataCleaner {
     private val webViews = mutableSetOf<WebView>()
     private val sessionOwners = mutableSetOf<WebSessionDataOwner>()
     private val cleanupCallbacks = mutableListOf<() -> Unit>()
-    private var sessionCleanupInProgress = false
+    internal var sessionCleanupInProgress = false
+        private set
 
     fun register(webView: WebView) {
         webViews.add(webView)
@@ -34,9 +39,20 @@ object WebViewDataCleaner {
         sessionOwners.remove(owner)
     }
 
+    internal fun clearCertificateDecisions() {
+        sessionOwners.toList().forEach { it.onCertificateClearing() }
+        webViews.toList().forEach { it.clearSslPreferences() }
+    }
+
     fun clearCache() {
-        webViews.toList().forEach { webView ->
-            webView.clearCache(true)
+        val application = SoAIApplication.instance
+        val existing = webViews.firstOrNull()
+        val target = existing ?: WebView(application)
+        try {
+            target.clearCache(true)
+            AppPreferences.getInstance(application).webCachePopulated = false
+        } finally {
+            if (existing == null) target.destroy()
         }
     }
 
@@ -53,13 +69,14 @@ object WebViewDataCleaner {
             webView.clearSslPreferences()
         }
         WebStorage.getInstance().deleteAllData()
+        CameraCaptureFiles.deleteAll(File(SoAIApplication.instance.cacheDir, CameraCaptureFiles.DIRECTORY))
         val cookieManager = CookieManager.getInstance()
         cookieManager.removeAllCookies {
             cookieManager.flush()
             sessionCleanupInProgress = false
             val callbacks = cleanupCallbacks.toList()
             cleanupCallbacks.clear()
-            callbacks.forEach { callback -> callback.invoke() }
+            callbacks.forEach { callback -> runWhenSessionDataReady(callback) }
         }
     }
 

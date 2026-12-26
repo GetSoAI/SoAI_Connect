@@ -6,28 +6,28 @@ package com.soai.android.notifications
 import android.content.Context
 import android.content.Intent
 import android.util.Log
-import android.webkit.CookieManager
 import androidx.core.content.ContextCompat
 import com.soai.android.data.AppPreferences
 import com.soai.android.web.SoAISessionCookies
+import com.soai.android.web.WebViewDataCleaner
 
 object SoAINotificationServiceController {
 
+    internal fun listenerCredentials(context: Context, prefs: AppPreferences, serverUrl: String): SoAISessionCookies.Credentials? {
+        if (WebViewDataCleaner.sessionCleanupInProgress || !prefs.androidNotificationsEnabled || prefs.incognitoMode ||
+            prefs.serverUrl != serverUrl || !SoAINotificationPresenter.canRunListener(context)
+        ) return null
+        return SoAISessionCookies.current(serverUrl)
+    }
+
     fun sync(context: Context) {
         val prefs = AppPreferences.getInstance(context)
-        val serverUrl = prefs.serverUrl
-        val cookieHeader = serverUrl?.let { url -> CookieManager.getInstance().getCookie(url) }
-        if (
-            prefs.androidNotificationsEnabled &&
-            !prefs.incognitoMode &&
-            prefs.hasConnectedServer() &&
-            serverUrl != null &&
-            SoAISessionCookies.hasAuthentication(serverUrl, cookieHeader)
-        ) {
+        val server = prefs.connection()
+        if (server != null && listenerCredentials(context, prefs, server.url)?.authentication != null) {
             start(context)
-            return
+        } else {
+            stop(context)
         }
-        stop(context)
     }
 
     fun restart(context: Context) {
